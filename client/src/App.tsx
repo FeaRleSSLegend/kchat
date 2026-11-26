@@ -1,0 +1,650 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CircleUser, MessageCircle, UserPlus, Users, WifiOff } from "lucide-react";
+import { api, ApiError, isUnauthorized } from "./api";
+import { AuthScreen } from "./components/AuthScreen";
+import { Avatar } from "./components/Avatar";
+import { ChatListColumn } from "./components/ChatListColumn";
+import { ChatPanel } from "./components/ChatPanel";
+import { SidePanels } from "./components/SidePanels";
+import type { PanelKind } from "./components/SidePanels";
+import { activityTime, mergeMessages } from "./format";
+import type { AuthResponse, Conversation, Message, SocketEvent, User } from "./types";
+import { useSocket } from "./useSocket";
+
+const TOKEN_KEY = "kchat_token";
+
+export default function App() {
+  const [token, setToken] = useState<string | null>(() =>
+    localStorage.getItem(TOKEN_KEY),
+  );
+  const [user, setUser] = useState<User | null>(null);
+  const [booting, setBooting] = useState(true);
+  const [bootError, setBootError] = useState("");
+
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversationsLoading, setConversationsLoading] = useState(false);
+  const [activeId, setActiveId] = useState<number | null>(null);
+  const [messages, setMessages] = useState<Message[]>([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messageError, setMessageError] = useState("");
+  const [socketError, setSocketError] = useState("");
+  const [onlineIds, setOnlineIds] = useState<Set<number>>(() => new Set());
+  const [unread, setUnread] = useState<Record<number, number>>({});
+
+  const [panel, setPanel] = useState<PanelKind | "none">("none");
+  const [panelContent, setPanelContent] = useState<PanelKind>("new");
+
+  const activeIdRef = useRef<number | null>(null);
+  const conversationsRef = useRef<Conversation[]>([]);
+  const messagesRequestRef = useRef(0);
+
+  useEffect(() => {
+    conversationsRef.current = conversations;
+  }, [conversations]);
+
+  useEffect(() => {
+    activeIdRef.current = activeId;
+  }, [activeId]);
+
+  useEffect(() => {
+    const handleVisibility = () => {
+      const conversationId = activeIdRef.current;
+      if (document.visibilityState !== "visible" || conversationId === null) {
+        return;
+      }
+      setUnread((previous) => {
+        if (!(conversationId in previous)) {
+          return previous;
+        }
+        const next = { ...previous };
+        delete next[conversationId];
+        return next;
+      });
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () =>
+      document.removeEventListener("visibilitychange", handleVisibility);
+  }, []);
+
+  const unreadTotal = Object.values(unread).reduce(
+    (sum, count) => sum + count,
+    0,
+  );
+
+  useEffect(() => {
+    document.title = unreadTotal > 0 ? `(${unreadTotal}) Kchat` : "Kchat";
+  }, [unreadTotal]);
+
+  const logout = useCallback(() => {
+    localStorage.removeItem(TOKEN_KEY);
+    setToken(null);
+    setUser(null);
+    setConversations([]);
+    setConversationsLoading(false);
+    setActiveId(null);
+    setMessages([]);
+    setMessagesLoading(false);
+    setMessageError("");
+    setSocketError("");
+    setOnlineIds(new Set());
+    setUnread({});
+    setBootError("");
+    setBooting(false);
+    setPanel("none");
+    setPanelContent("new");
+    activeIdRef.current = null;
+  }, []);
+
+  const loadConversations = useCallback(
+    async (options?: { silent?: boolean }) => {
+      if (!token) {
+        return;
+      }
+      if (!options?.silent) {
+        setConversationsLoading(true);
+      }
+      try {
+        const list = await api.conversations(token);
+        setConversations(list);
+      } catch (error) {
+        if (isUnauthorized(error)) {
+          logout();
+        }
+      } finally {
+        if (!options?.silent) {
+          setConversationsLoading(false);
+        }
+      }
+    },
+    [token, logout],
+  );
+
+  const syncConversationPreview = useCallback((message: Message) => {
+    setConversations((previous) => {
+      let found = false;
+      const updated = previous.map((conversation) => {
+        if (conversation.id !== message.conversationId) {
+          return conversation;
+        }
+        found = true;
+        return { ...conversation, lastMessage: message };
+      });
+      if (!found) {
+        return previous;
+      }
+      return updated.sort((a, b) => {
+        const byTime = activityTime(b).localeCompare(activityTime(a));
+        return byTime !== 0 ? byTime : b.id - a.id;
+      });
+    });
+  }, []);
+
+  const handleIncomingMessage = useCallback(
+    (message: Message) => {
+      const isOpen = activeIdRef.current === message.conversationId;
+      if (isOpen) {
+        setMessages((previous) => mergeMessages(previous, [message]));
+      }
+
+      const countsTowardsUnread =
+        message.senderId !== user?.id && (!isOpen || document.hidden);
+
+      if (countsTowardsUnread) {
+        setUnread((previous) => ({
+          ...previous,
+          [message.conversationId]: (previous[message.conversationId] ?? 0) + 1,
+        }));
+      }
+
+      if (
+        conversationsRef.current.some(
+          (conversation) => conversation.id === message.conversationId,
+        )
+      ) {
+        syncConversationPreview(message);
+      } else {
+        if (message.senderId !== user?.id) {
+          setUnread((previous) => ({
+            ...previous,
+            [message.conversationId]: previous[message.conversationId] ?? 1,
+          }));
+        }
+        void loadConversations();
+      }
+    },
+    [user, loadConversations, syncConversationPreview],
+  );
+
+  const handleSocketEvent = useCallback(
+    (event: SocketEvent) => {
+      switch (event.type) {
+        case "presence_list":
+          setOnlineIds(new Set(event.userIds));
+          break;
+        case "presence":
+          setOnlineIds((previous) => {
+            const next = new Set(previous);
+            if (event.online) {
+              next.add(event.userId);
+            } else {
+              next.delete(event.userId);
+            }
+            return next;
+          });
+          break;
+        case "new_message":
+          setSocketError("");
+          handleIncomingMessage(event.message);
+          break;
+        case "error":
+          setSocketError(event.message);
+          break;
+        default:
+          break;
+      }
+    },
+    [handleIncomingMessage],
+  );
+
+  const openConversation = useCallback(
+    async (conversation: Conversation) => {
+      const conversationId = conversation.id;
+      setActiveId(conversationId);
+      activeIdRef.current = conversationId;
+      setUnread((previous) => {
+        if (!(conversationId in previous)) {
+          return previous;
+        }
+        const next = { ...previous };
+        delete next[conversationId];
+        return next;
+      });
+      setMessages([]);
+      setMessagesLoading(true);
+      setMessageError("");
+      setSocketError("");
+
+      const requestId = messagesRequestRef.current + 1;
+      messagesRequestRef.current = requestId;
+
+      if (!token) {
+        setMessagesLoading(false);
+        return;
+      }
+
+      try {
+        const history = await api.messages(token, conversationId);
+        if (
+          messagesRequestRef.current === requestId &&
+          activeIdRef.current === conversationId
+        ) {
+          setMessages((previous) => mergeMessages(history, previous));
+        }
+      } catch (error) {
+        if (isUnauthorized(error)) {
+          logout();
+          return;
+        }
+        if (activeIdRef.current === conversationId) {
+          setMessageError("Could not load messages. Try again.");
+        }
+      } finally {
+        if (messagesRequestRef.current === requestId) {
+          setMessagesLoading(false);
+        }
+      }
+    },
+    [token, logout],
+  );
+
+  const handleReconnect = useCallback(() => {
+    void loadConversations();
+
+    const conversationId = activeIdRef.current;
+    if (conversationId === null || !token) {
+      return;
+    }
+
+    const requestId = messagesRequestRef.current + 1;
+    messagesRequestRef.current = requestId;
+    api
+      .messages(token, conversationId)
+      .then((history) => {
+        if (
+          activeIdRef.current === conversationId &&
+          messagesRequestRef.current === requestId
+        ) {
+          setMessages((previous) => mergeMessages(history, previous));
+        }
+      })
+      .catch((error: unknown) => {
+        if (isUnauthorized(error)) {
+          logout();
+        }
+      });
+  }, [token, loadConversations, logout]);
+
+  const { status: socketStatus, send } = useSocket({
+    token,
+    onEvent: handleSocketEvent,
+    onReconnect: handleReconnect,
+    onUnauthorized: logout,
+  });
+
+  const sendMessage = useCallback(
+    async (content: string) => {
+      const conversationId = activeIdRef.current;
+      if (!token || conversationId === null) {
+        throw new ApiError("Select a conversation first.", 400);
+      }
+
+      setSocketError("");
+      if (send({ type: "message", conversationId, content })) {
+        return;
+      }
+
+      try {
+        const message = await api.sendMessage(token, conversationId, content);
+        if (activeIdRef.current === conversationId) {
+          setMessages((previous) => mergeMessages(previous, [message]));
+        }
+        if (
+          conversationsRef.current.some(
+            (conversation) => conversation.id === conversationId,
+          )
+        ) {
+          syncConversationPreview(message);
+        } else {
+          void loadConversations();
+        }
+      } catch (error) {
+        if (isUnauthorized(error)) {
+          logout();
+        }
+        throw error;
+      }
+    },
+    [token, send, logout, syncConversationPreview, loadConversations],
+  );
+
+  const openPanel = useCallback((kind: PanelKind) => {
+    setPanelContent(kind);
+    setPanel(kind);
+  }, []);
+
+  const closePanel = useCallback(() => {
+    setPanel("none");
+  }, []);
+
+  const togglePanel = useCallback(
+    (kind: PanelKind) => {
+      if (panel === kind) {
+        closePanel();
+        return;
+      }
+      openPanel(kind);
+    },
+    [panel, closePanel, openPanel],
+  );
+
+  const openNewConversation = useCallback(
+    (conversation: Conversation) => {
+      closePanel();
+      setConversations((previous) => [
+        conversation,
+        ...previous.filter((item) => item.id !== conversation.id),
+      ]);
+      void openConversation(conversation);
+    },
+    [closePanel, openConversation],
+  );
+
+  const openConversationFromList = useCallback(
+    (conversation: Conversation) => {
+      closePanel();
+      void openConversation(conversation);
+    },
+    [closePanel, openConversation],
+  );
+
+  const startDm = useCallback(
+    async (username: string) => {
+      if (!token) {
+        throw new ApiError("Your session has ended. Please log in again.", 401);
+      }
+      try {
+        const conversation = await api.startDm(token, username);
+        openNewConversation(conversation);
+      } catch (error) {
+        if (isUnauthorized(error)) {
+          logout();
+        }
+        throw error;
+      }
+    },
+    [token, openNewConversation, logout],
+  );
+
+  const createGroup = useCallback(
+    async (name: string) => {
+      if (!token) {
+        throw new ApiError("Your session has ended. Please log in again.", 401);
+      }
+      try {
+        const conversation = await api.createGroup(token, name);
+        openNewConversation(conversation);
+      } catch (error) {
+        if (isUnauthorized(error)) {
+          logout();
+        }
+        throw error;
+      }
+    },
+    [token, openNewConversation, logout],
+  );
+
+  const joinGroup = useCallback(
+    async (name: string) => {
+      if (!token) {
+        throw new ApiError("Your session has ended. Please log in again.", 401);
+      }
+      try {
+        const conversation = await api.joinGroup(token, name);
+        openNewConversation(conversation);
+      } catch (error) {
+        if (isUnauthorized(error)) {
+          logout();
+        }
+        throw error;
+      }
+    },
+    [token, openNewConversation, logout],
+  );
+
+  const handleAuthenticated = useCallback((auth: AuthResponse) => {
+    localStorage.setItem(TOKEN_KEY, auth.token);
+    setBootError("");
+    setUser(auth.user);
+    setToken(auth.token);
+    setBooting(false);
+  }, []);
+
+  const closeConversation = useCallback(() => {
+    setActiveId(null);
+    activeIdRef.current = null;
+    setMessageError("");
+    setSocketError("");
+  }, []);
+
+  useEffect(() => {
+    if (!token) {
+      setUser(null);
+      setBooting(false);
+      return;
+    }
+    if (user) {
+      setBooting(false);
+      return;
+    }
+
+    let cancelled = false;
+    setBooting(true);
+    api
+      .me(token)
+      .then((restored) => {
+        if (!cancelled) {
+          setUser(restored);
+          setBootError("");
+        }
+      })
+      .catch((error: unknown) => {
+        if (cancelled) {
+          return;
+        }
+        if (isUnauthorized(error)) {
+          localStorage.removeItem(TOKEN_KEY);
+          setToken(null);
+          setUser(null);
+        } else {
+          setBootError("Could not reach the server. Please refresh to try again.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setBooting(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, user]);
+
+  useEffect(() => {
+    if (user && token) {
+      void loadConversations();
+    }
+  }, [user, token, loadConversations]);
+
+  if (booting) {
+    return (
+      <div className="boot-screen">
+        <div className="boot-mark">K</div>
+        <p>Loading Kchat</p>
+      </div>
+    );
+  }
+
+  if (!user || !token) {
+    return (
+      <AuthScreen onAuthenticated={handleAuthenticated} externalError={bootError} />
+    );
+  }
+
+  const activeConversation =
+    activeId === null
+      ? null
+      : conversations.find((conversation) => conversation.id === activeId) ?? null;
+
+  const shownPanelKind: PanelKind =
+    panel !== "none" ? panel : panelContent;
+
+  return (
+    <div className="app-root">
+      {socketStatus !== "open" ? (
+        <div className="reconnect-banner" role="status">
+          <WifiOff size={16} aria-hidden="true" />
+          Reconnecting...
+        </div>
+      ) : null}
+
+      <div
+        className={`app-shell ${activeId !== null ? "chat-open" : ""}`}
+        data-view={activeId !== null ? "chat" : "list"}
+      >
+        <nav className="rail" aria-label="Primary">
+          <div className="rail-top">
+            <button
+              type="button"
+              className={`rail-button ${panel === "none" ? "active" : ""}`}
+              onClick={closePanel}
+              aria-label="Chats"
+            >
+              <MessageCircle size={22} aria-hidden="true" />
+              {unreadTotal > 0 ? (
+                <span className="rail-badge">
+                  {unreadTotal > 99 ? "99+" : unreadTotal}
+                </span>
+              ) : null}
+            </button>
+            <button
+              type="button"
+              className={`rail-button ${panel === "groups" ? "active" : ""}`}
+              onClick={() => togglePanel("groups")}
+              aria-label="Groups"
+            >
+              <Users size={22} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={`rail-button ${panel === "new" ? "active" : ""}`}
+              onClick={() => togglePanel("new")}
+              aria-label="New chat"
+            >
+              <UserPlus size={22} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="rail-bottom">
+            <button
+              type="button"
+              className={`rail-button rail-avatar ${panel === "profile" ? "active" : ""}`}
+              onClick={() => togglePanel("profile")}
+              aria-label="Profile"
+            >
+              <Avatar name={user.username} size={44} online={socketStatus === "open"} />
+            </button>
+          </div>
+        </nav>
+
+        <section className="list-column">
+          <ChatListColumn
+            user={user}
+            conversations={conversations}
+            activeId={activeId}
+            unread={unread}
+            onlineIds={onlineIds}
+            loading={conversationsLoading}
+            onSelect={openConversationFromList}
+          />
+
+          <div className={`side-panel ${panel !== "none" ? "open" : ""}`}>
+            <SidePanels
+              kind={shownPanelKind}
+              user={user}
+              conversations={conversations}
+              connected={socketStatus === "open"}
+              onStartDm={startDm}
+              onCreateGroup={createGroup}
+              onJoinGroup={joinGroup}
+              onSelectConversation={openNewConversation}
+              onLogout={logout}
+              onBack={closePanel}
+            />
+          </div>
+        </section>
+
+        <ChatPanel
+          conversation={activeConversation}
+          currentUser={user}
+          messages={messages}
+          loading={messagesLoading}
+          onlineIds={onlineIds}
+          error={messageError || socketError}
+          onSend={sendMessage}
+          onBack={closeConversation}
+          onOpenNewChat={() => openPanel("new")}
+        />
+
+        <nav className="tab-bar" aria-label="Primary">
+          <button
+            type="button"
+            className={`tab-button ${panel === "none" ? "active" : ""}`}
+            onClick={closePanel}
+            aria-label="Chats"
+          >
+            <MessageCircle size={22} aria-hidden="true" />
+            {unreadTotal > 0 ? (
+              <span className="tab-badge">
+                {unreadTotal > 99 ? "99+" : unreadTotal}
+              </span>
+            ) : null}
+          </button>
+          <button
+            type="button"
+            className={`tab-button ${panel === "groups" ? "active" : ""}`}
+            onClick={() => togglePanel("groups")}
+            aria-label="Groups"
+          >
+            <Users size={22} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={`tab-button ${panel === "new" ? "active" : ""}`}
+            onClick={() => togglePanel("new")}
+            aria-label="New chat"
+          >
+            <UserPlus size={22} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={`tab-button ${panel === "profile" ? "active" : ""}`}
+            onClick={() => togglePanel("profile")}
+            aria-label="Profile"
+          >
+            <CircleUser size={22} aria-hidden="true" />
+          </button>
+        </nav>
+      </div>
+    </div>
+  );
+}
