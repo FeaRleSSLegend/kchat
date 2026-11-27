@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowLeft, AtSign, LogIn, LogOut, Plus } from "lucide-react";
+import { ArrowLeft, AtSign, FlaskConical, LogIn, LogOut, Plus } from "lucide-react";
 import { apiErrorMessage } from "../api";
 import type { Conversation, User } from "../types";
 import { Avatar } from "./Avatar";
@@ -20,6 +20,7 @@ type Props = {
   onSelectConversation: (conversation: Conversation) => void;
   onLogout: () => void;
   onBack: () => void;
+  onOpenLab?: () => void;
 };
 
 export function SidePanels({
@@ -33,6 +34,7 @@ export function SidePanels({
   onSelectConversation,
   onLogout,
   onBack,
+  onOpenLab,
 }: Props) {
   const titles: Record<PanelKind, string> = {
     new: "New chat",
@@ -65,7 +67,12 @@ export function SidePanels({
           />
         ) : null}
         {kind === "profile" ? (
-          <ProfilePanel user={user} connected={connected} onLogout={onLogout} />
+          <ProfilePanel
+            user={user}
+            connected={connected}
+            onLogout={onLogout}
+            onOpenLab={onOpenLab}
+          />
         ) : null}
       </div>
     </div>
@@ -314,52 +321,69 @@ function ProfilePanel({
   user,
   connected,
   onLogout,
+  onOpenLab,
 }: {
   user: User;
   connected: boolean;
   onLogout: () => void;
+  onOpenLab?: () => void;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const showLab = user.username === "Kazu" && onOpenLab !== undefined;
 
   return (
-    <section className="panel-section">
-      <div className="profile-card">
-        <Avatar name={user.username} size={72} online={connected} />
-        <div className="profile-name">{user.username}</div>
-        <div className="profile-status">{connected ? "Online" : "Offline"}</div>
-        <button
-          type="button"
-          className="logout-button"
-          onClick={() => setConfirmOpen(true)}
-        >
-          <LogOut size={18} aria-hidden="true" />
-          Log out
-        </button>
-      </div>
-
-      <Modal
-        open={confirmOpen}
-        onClose={() => setConfirmOpen(false)}
-        label="Confirm log out"
-        stripTint="scarlet"
-        illustration={<FoxIllustration />}
-      >
-        <h3 className="modal-heading">Leave Kchat?</h3>
-        <p className="modal-text">You will need to log in again to see your chats.</p>
-        <div className="modal-actions">
+    <>
+      <section className="panel-section">
+        <div className="profile-card">
+          <Avatar name={user.username} size={72} online={connected} />
+          <div className="profile-name">{user.username}</div>
+          <div className="profile-status">{connected ? "Online" : "Offline"}</div>
           <button
             type="button"
-            className="button-neutral"
-            onClick={() => setConfirmOpen(false)}
+            className="logout-button"
+            onClick={() => setConfirmOpen(true)}
           >
-            Cancel
-          </button>
-          <button type="button" className="button-scarlet" onClick={onLogout}>
-            <LogOut size={16} aria-hidden="true" />
+            <LogOut size={18} aria-hidden="true" />
             Log out
           </button>
         </div>
-      </Modal>
-    </section>
+
+        <Modal
+          open={confirmOpen}
+          onClose={() => setConfirmOpen(false)}
+          label="Confirm log out"
+          stripTint="scarlet"
+          illustration={<FoxIllustration />}
+        >
+          <h3 className="modal-heading">Leave Kchat?</h3>
+          <p className="modal-text">You will need to log in again to see your chats.</p>
+          <div className="modal-actions">
+            <button
+              type="button"
+              className="button-neutral"
+              onClick={() => setConfirmOpen(false)}
+            >
+              Cancel
+            </button>
+            <button type="button" className="button-scarlet" onClick={onLogout}>
+              <LogOut size={16} aria-hidden="true" />
+              Log out
+            </button>
+          </div>
+        </Modal>
+      </section>
+
+      {showLab ? (
+        <section className="panel-section">
+          <button type="button" className="panel-action" onClick={onOpenLab}>
+            <FlaskConical size={18} aria-hidden="true" />
+            Lab
+          </button>
+          <p className="panel-hint">
+            Run the TCP vs UDP comparison script on the server.
+          </p>
+        </section>
+      ) : null}
+    </>
   );
 }

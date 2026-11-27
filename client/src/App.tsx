@@ -5,6 +5,7 @@ import { AuthScreen } from "./components/AuthScreen";
 import { Avatar } from "./components/Avatar";
 import { ChatListColumn } from "./components/ChatListColumn";
 import { ChatPanel } from "./components/ChatPanel";
+import { LabPage } from "./components/LabPage";
 import { SidePanels } from "./components/SidePanels";
 import type { PanelKind } from "./components/SidePanels";
 import { activityTime, mergeMessages } from "./format";
@@ -33,6 +34,7 @@ export default function App() {
 
   const [panel, setPanel] = useState<PanelKind | "none">("none");
   const [panelContent, setPanelContent] = useState<PanelKind>("new");
+  const [labOpen, setLabOpen] = useState(false);
 
   const activeIdRef = useRef<number | null>(null);
   const conversationsRef = useRef<Conversation[]>([]);
@@ -92,6 +94,7 @@ export default function App() {
     setBooting(false);
     setPanel("none");
     setPanelContent("new");
+    setLabOpen(false);
     activeIdRef.current = null;
   }, []);
 
@@ -334,6 +337,15 @@ export default function App() {
 
   const closePanel = useCallback(() => {
     setPanel("none");
+  }, []);
+
+  const openLab = useCallback(() => {
+    setPanel("none");
+    setLabOpen(true);
+  }, []);
+
+  const closeLab = useCallback(() => {
+    setLabOpen(false);
   }, []);
 
   const togglePanel = useCallback(
@@ -589,6 +601,7 @@ export default function App() {
               onSelectConversation={openNewConversation}
               onLogout={logout}
               onBack={closePanel}
+              onOpenLab={openLab}
             />
           </div>
         </section>
@@ -645,6 +658,10 @@ export default function App() {
           </button>
         </nav>
       </div>
+
+      {labOpen ? (
+        <LabPage token={token} onClose={closeLab} onUnauthorized={logout} />
+      ) : null}
     </div>
   );
 }

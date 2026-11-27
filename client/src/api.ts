@@ -1,6 +1,8 @@
 import type {
   AuthResponse,
   Conversation,
+  LabMode,
+  LabRun,
   Message,
   User,
 } from "./types";
@@ -138,5 +140,17 @@ export const api = {
       token,
       body: { content },
     });
+  },
+
+  labRun(token: string, mode: LabMode): Promise<LabRun> {
+    return request<LabRun>("/lab/run", { method: "POST", token, body: { mode } });
+  },
+
+  labResults(token: string): Promise<LabRun[]> {
+    return request<LabRun[]>("/lab/results", { token });
+  },
+
+  labStatus(token: string): Promise<{ running: boolean }> {
+    return request<{ running: boolean }>("/lab/status", { token });
   },
 };

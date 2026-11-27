@@ -7,6 +7,7 @@ Linux tc netem to see the difference.
 
     python3 udp_tcp_test.py                 # 100 messages each
     python3 udp_tcp_test.py --n 200         # more messages
+    python3 udp_tcp_test.py --json          # one JSON object instead of text
 
 TCP uses port 9998 and UDP uses port 9999.
 """
@@ -102,28 +103,55 @@ def run(name: str, receiver, sender, n: int, gap: float, results: dict) -> None:
     thread.join()
 
 
-def report(name: str, got: list, n: int) -> None:
+def stats(got: list, n: int) -> dict:
+    """The numbers for one protocol: how much arrived, in order, and how late."""
     seqs = [seq for seq, _ in got]
     missing = sorted(set(range(1, n + 1)) - set(seqs))
     out_of_order = sum(1 for a, b in zip(seqs, seqs[1:]) if b < a)
     lat = [latency * 1000 for _, latency in got]
-    avg = f"{statistics.mean(lat):.2f}" if lat else "-"
-    peak = f"{max(lat):.2f}" if lat else "-"
-    print(f"{name}: sent {n}, received {len(got)}, lost {len(missing)}, "
-          f"out of order {out_of_order}, avg latency {avg} ms, max latency {peak} ms")
-    if missing:
-        print(f"  missing sequence numbers: {missing}")
+    return {
+        "sent": n,
+        "received": len(got),
+        "lost": len(missing),
+        "out_of_order": out_of_order,
+        "avg_latency_ms": round(statistics.mean(lat), 2) if lat else None,
+        "max_latency_ms": round(max(lat), 2) if lat else None,
+        "missing": missing,
+    }
+
+
+def report(name: str, got: list, n: int) -> None:
+    numbers = stats(got, n)
+    avg = "-" if numbers["avg_latency_ms"] is None else f"{numbers['avg_latency_ms']:.2f}"
+    peak = "-" if numbers["max_latency_ms"] is None else f"{numbers['max_latency_ms']:.2f}"
+    print(f"{name}: sent {numbers['sent']}, received {numbers['received']}, "
+          f"lost {numbers['lost']}, out of order {numbers['out_of_order']}, "
+          f"avg latency {avg} ms, max latency {peak} ms")
+    if numbers["missing"]:
+        print(f"  missing sequence numbers: {numbers['missing']}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--n", type=int, default=100, help="messages per protocol")
     parser.add_argument("--gap", type=float, default=0.01, help="seconds between messages")
+    parser.add_argument("--json", action="store_true",
+                        help="print one JSON object instead of the text report")
     args = parser.parse_args()
 
     results: dict = {}
     run("TCP", tcp_receiver, tcp_sender, args.n, args.gap, results)
     run("UDP", udp_receiver, udp_sender, args.n, args.gap, results)
+
+    if args.json:
+        tcp = stats(results["tcp"], args.n)
+        tcp["tcp_recv_calls"] = results["tcp_reads"]
+        print(json.dumps({
+            "tcp": tcp,
+            "udp": stats(results["udp"], args.n),
+            "tcp_recv_calls": results["tcp_reads"],
+        }))
+        return
 
     print()
     report("TCP", results["tcp"], args.n)
