@@ -56,6 +56,32 @@ function VideoView({
   );
 }
 
+// A voice call has no video element, so the remote stream needs an audio
+// element or the other side is heard through nothing at all.
+function AudioView({ stream }: { stream: MediaStream | null }) {
+  const ref = useRef<HTMLAudioElement>(null);
+
+  useEffect(() => {
+    const element = ref.current;
+    if (!element) {
+      return;
+    }
+    element.srcObject = stream;
+    if (stream) {
+      // Autoplay can be refused before the first user gesture; the accept
+      // click counts as one, so this normally succeeds.
+      void element.play().catch(() => {
+        // If the browser still refuses, the call screen stays usable.
+      });
+    }
+    return () => {
+      element.srcObject = null;
+    };
+  }, [stream]);
+
+  return <audio ref={ref} autoPlay aria-hidden="true" />;
+}
+
 export function CallOverlay({
   status,
   callType,
@@ -130,7 +156,9 @@ export function CallOverlay({
               <span className="call-video-wait">Connecting...</span>
             ) : null}
           </div>
-        ) : null}
+        ) : (
+          <AudioView stream={remoteStream} />
+        )}
 
         <div className="call-meta">
           <span className="call-peer">{peerName}</span>
