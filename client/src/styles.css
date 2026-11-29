@@ -12,6 +12,7 @@
   --surface: #ffffff;
   --font: "Figtree Variable", "Figtree", "Segoe UI", system-ui, -apple-system,
     sans-serif;
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
 }
 
 *,
@@ -1529,11 +1530,18 @@ button:disabled {
 
 .chat-actions .icon-button {
   color: var(--primary);
+  transition: background 140ms ease, color 140ms ease,
+    transform 160ms var(--ease-out);
 }
 
 .chat-actions .icon-button:hover {
   background: var(--primary-soft);
   color: var(--primary-strong);
+}
+
+.chat-actions .icon-button:active {
+  transform: scale(0.9);
+  transition-duration: 80ms;
 }
 
 .chat-actions .icon-button:disabled {
@@ -1658,13 +1666,16 @@ button:disabled {
   width: 56px;
   height: 56px;
   flex: none;
+  position: relative;
   display: grid;
   place-items: center;
   border: 1px solid transparent;
   border-radius: 999px;
   background: var(--cloud);
   color: var(--text);
-  transition: background 140ms ease, color 140ms ease, transform 120ms ease;
+  overflow: hidden;
+  transition: background 140ms ease, color 140ms ease,
+    transform 160ms var(--ease-out);
 }
 
 .call-button:hover {
@@ -1673,7 +1684,35 @@ button:disabled {
 }
 
 .call-button:active {
-  transform: scale(0.95);
+  transform: scale(0.92);
+  transition-duration: 80ms;
+}
+
+/* A soft ripple spreads from the center each time a call button is hit. */
+.call-button::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  opacity: 0;
+  pointer-events: none;
+  transform: scale(0.4);
+}
+
+.call-button:active::after {
+  animation: button-ripple 420ms var(--ease-out);
+}
+
+@keyframes button-ripple {
+  0% {
+    opacity: 0.28;
+    transform: scale(0.4);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.4);
+  }
 }
 
 .call-button-accept,

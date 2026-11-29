@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { playCallEnd, playConnect, playRing } from "./sounds";
 import type { CallStatus, CallType, SocketEvent } from "../types";
 
 /**
@@ -495,6 +496,29 @@ export function useCall({
     },
     [processEvent],
   );
+
+  // Ring while the call is coming or going, chime when it connects, and
+  // give a short falling tone when it ends. Every loop stops itself the
+  // moment the status changes, so nothing rings after the screen is gone.
+  const previousStatusRef = useRef<CallStatus>("idle");
+  useEffect(() => {
+    const previous = previousStatusRef.current;
+    previousStatusRef.current = state.status;
+
+    if (state.status === "outgoing") {
+      return playRing("outgoing");
+    }
+    if (state.status === "incoming") {
+      return playRing("incoming");
+    }
+    if (state.status === "active" && previous !== "active") {
+      playConnect();
+    }
+    if (state.status === "idle" && previous !== "idle") {
+      playCallEnd();
+    }
+    return undefined;
+  }, [state.status]);
 
   // The other side went offline: end the call here instead of hanging forever.
   useEffect(() => {
