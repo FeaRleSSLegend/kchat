@@ -1,6 +1,7 @@
 import type {
   AuthResponse,
   Conversation,
+  IceConfig,
   LabMode,
   LabRun,
   Message,
@@ -152,5 +153,9 @@ export const api = {
 
   labStatus(token: string): Promise<{ running: boolean }> {
     return request<{ running: boolean }>("/lab/status", { token });
+  },
+
+  ice(token: string): Promise<IceConfig> {
+    return request<IceConfig>("/ice", { token });
   },
 };

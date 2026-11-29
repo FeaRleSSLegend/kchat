@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
-import { ArrowLeft, Send, UserPlus } from "lucide-react";
+import { ArrowLeft, Phone, Send, UserPlus, Video } from "lucide-react";
 import { apiErrorMessage } from "../api";
 import { formatTime } from "../format";
-import type { Conversation, Message, User } from "../types";
+import type { CallType, Conversation, Message, User } from "../types";
 import { Avatar } from "./Avatar";
 
 type Props = {
@@ -13,9 +13,11 @@ type Props = {
   loading: boolean;
   onlineIds: Set<number>;
   error: string;
+  callBusy: boolean;
   onSend: (content: string) => Promise<void>;
   onBack: () => void;
   onOpenNewChat: () => void;
+  onCall: (callType: CallType) => void;
 };
 
 type RenderItem =
@@ -66,9 +68,11 @@ export function ChatPanel({
   loading,
   onlineIds,
   error,
+  callBusy,
   onSend,
   onBack,
   onOpenNewChat,
+  onCall,
 }: Props) {
   const [draft, setDraft] = useState("");
   const [localError, setLocalError] = useState("");
@@ -159,6 +163,8 @@ export function ChatPanel({
     isDm &&
     conversation?.otherUserId != null &&
     onlineIds.has(conversation.otherUserId);
+  const canCall =
+    isDm && conversation != null && conversation.otherUserId !== null;
   const shownError = error || localError;
 
   return (
@@ -193,6 +199,29 @@ export function ChatPanel({
                     : "Offline"}
               </p>
             </div>
+
+            {canCall ? (
+              <div className="chat-actions">
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => onCall("voice")}
+                  disabled={callBusy}
+                  aria-label={`Start a voice call with ${conversation.name}`}
+                >
+                  <Phone size={20} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => onCall("video")}
+                  disabled={callBusy}
+                  aria-label={`Start a video call with ${conversation.name}`}
+                >
+                  <Video size={20} aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
           </>
         ) : null}
       </header>

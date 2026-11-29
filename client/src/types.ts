@@ -53,9 +53,29 @@ export type LabRun = {
   result: LabResult;
 };
 
+export type CallType = "voice" | "video";
+
+export type CallStatus = "idle" | "outgoing" | "incoming" | "active";
+
+export type IceConfig = {
+  iceServers: RTCIceServer[];
+};
+
 export type SocketEvent =
   | { type: "presence_list"; userIds: number[] }
   | { type: "presence"; userId: number; online: boolean }
   | { type: "new_message"; message: Message }
   | { type: "error"; message: string }
+  | {
+      type: "call_offer";
+      fromUserId: number;
+      conversationId: number;
+      callType: CallType;
+      sdp: string;
+    }
+  | { type: "call_answer"; fromUserId: number; sdp: string }
+  | { type: "ice_candidate"; fromUserId: number; candidate: RTCIceCandidateInit }
+  | { type: "call_reject"; fromUserId: number }
+  | { type: "call_end"; fromUserId: number }
+  | { type: "call_error"; message: string }
   | { type: "pong" };

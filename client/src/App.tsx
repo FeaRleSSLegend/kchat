@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleUser, MessageCircle, UserPlus, Users, WifiOff } from "lucide-react";
 import { api, ApiError, isUnauthorized } from "./api";
+import { CallOverlay } from "./call/CallOverlay";
+import { useCall } from "./call/useCall";
 import { AuthScreen } from "./components/AuthScreen";
 import { Avatar } from "./components/Avatar";
 import { ChatListColumn } from "./components/ChatListColumn";
@@ -9,7 +11,14 @@ import { LabPage } from "./components/LabPage";
 import { SidePanels } from "./components/SidePanels";
 import type { PanelKind } from "./components/SidePanels";
 import { activityTime, mergeMessages } from "./format";
-import type { AuthResponse, Conversation, Message, SocketEvent, User } from "./types";
+import type {
+  AuthResponse,
+  CallType,
+  Conversation,
+  Message,
+  SocketEvent,
+  User,
+} from "./types";
 import { useSocket } from "./useSocket";
 
 const TOKEN_KEY = "kchat_token";
@@ -39,6 +48,8 @@ export default function App() {
   const activeIdRef = useRef<number | null>(null);
   const conversationsRef = useRef<Conversation[]>([]);
   const messagesRequestRef = useRef(0);
+  // Set once the call engine is mounted; receives the signaling frames.
+  const callEventRef = useRef<((event: SocketEvent) => void) | null>(null);
 
   useEffect(() => {
     conversationsRef.current = conversations;
@@ -178,6 +189,13 @@ export default function App() {
     [user, loadConversations, syncConversationPreview],
   );
 
+  const conversationName = useCallback((conversationId: number): string => {
+    const found = conversationsRef.current.find(
+      (conversation) => conversation.id === conversationId,
+    );
+    return found ? found.name : "";
+  }, []);
+
   const handleSocketEvent = useCallback(
     (event: SocketEvent) => {
       switch (event.type) {
@@ -201,6 +219,15 @@ export default function App() {
           break;
         case "error":
           setSocketError(event.message);
+          callEventRef.current?.(event);
+          break;
+        case "call_offer":
+        case "call_answer":
+        case "ice_candidate":
+        case "call_reject":
+        case "call_end":
+        case "call_error":
+          callEventRef.current?.(event);
           break;
         default:
           break;
@@ -293,6 +320,36 @@ export default function App() {
     onReconnect: handleReconnect,
     onUnauthorized: logout,
   });
+
+  const call = useCall({
+    send,
+    token,
+    meId: user?.id ?? null,
+    onlineIds,
+    conversationName,
+  });
+
+  useEffect(() => {
+    callEventRef.current = call.handleEvent;
+    return () => {
+      callEventRef.current = null;
+    };
+  }, [call.handleEvent]);
+
+  const startCall = useCallback(
+    (conversation: Conversation, callType: CallType) => {
+      if (conversation.type !== "dm" || conversation.otherUserId === null) {
+        return;
+      }
+      void call.startCall(
+        conversation.id,
+        conversation.otherUserId,
+        conversation.name,
+        callType,
+      );
+    },
+    [call.startCall],
+  );
 
   const sendMessage = useCallback(
     async (content: string) => {
@@ -613,9 +670,15 @@ export default function App() {
           loading={messagesLoading}
           onlineIds={onlineIds}
           error={messageError || socketError}
+          callBusy={call.busy}
           onSend={sendMessage}
           onBack={closeConversation}
           onOpenNewChat={() => openPanel("new")}
+          onCall={(callType) => {
+            if (activeConversation) {
+              startCall(activeConversation, callType);
+            }
+          }}
         />
 
         <nav className="tab-bar" aria-label="Primary">
@@ -658,6 +721,28 @@ export default function App() {
           </button>
         </nav>
       </div>
+
+      {call.status !== "idle" ? (
+        <CallOverlay
+          status={call.status}
+          callType={call.callType}
+          peerName={call.peerName}
+          muted={call.muted}
+          localStream={call.localStream}
+          remoteStream={call.remoteStream}
+          startedAt={call.startedAt}
+          onAccept={() => void call.acceptCall()}
+          onDecline={call.declineCall}
+          onHangUp={call.hangUp}
+          onToggleMute={call.toggleMute}
+        />
+      ) : null}
+
+      {call.notice ? (
+        <div className="call-notice" role="alert">
+          {call.notice}
+        </div>
+      ) : null}
 
       {labOpen ? (
         <LabPage token={token} onClose={closeLab} onUnauthorized={logout} />
