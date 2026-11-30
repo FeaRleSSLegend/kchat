@@ -1769,6 +1769,203 @@ button:disabled {
   animation: modal-in 160ms ease-out;
 }
 
+/* ---------- floating active call + group room ---------- */
+
+/* A connected call floats in the corner so the chat behind it stays
+   readable and typeable. Ringing still uses the fullscreen card. */
+.call-float {
+  position: fixed;
+  top: 80px;
+  right: 16px;
+  z-index: 55;
+  width: min(320px, calc(100vw - 32px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface);
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.28);
+  animation: modal-in 160ms var(--ease-out);
+}
+
+.call-float-voice {
+  width: min(300px, calc(100vw - 32px));
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.call-float-voice .call-float-meta {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.call-float-video {
+  background: #0f172a;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.call-float .call-media {
+  border-radius: 12px;
+}
+
+.call-float-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.call-float-peer {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.call-float-status {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.call-float-video .call-float-peer {
+  color: #ffffff;
+}
+
+.call-float-video .call-float-status {
+  color: #cbd5e1;
+}
+
+.call-float-actions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex: none;
+}
+
+.call-float .call-button {
+  width: 44px;
+  height: 44px;
+}
+
+/* Group call room state at the top of the group chat. */
+.room-banner {
+  display: flex;
+  justify-content: center;
+  padding: 10px 16px;
+  background: var(--primary-soft);
+  border-bottom: 1px solid var(--border);
+}
+
+.room-banner-button {
+  border: none;
+  background: none;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--primary-strong);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+  transition: background 140ms ease, transform 160ms var(--ease-out);
+}
+
+.room-banner-button:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.65);
+}
+
+.room-banner-button:active:not(:disabled) {
+  transform: scale(0.97);
+  transition-duration: 80ms;
+}
+
+.room-banner-button:disabled {
+  cursor: default;
+  opacity: 0.8;
+}
+
+/* The group call window: one tile per participant, floating over the chat. */
+.room-panel {
+  width: min(340px, calc(100vw - 32px));
+}
+
+.room-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+
+.room-tile {
+  position: relative;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #1e293b;
+}
+
+.room-tile-media {
+  position: relative;
+  aspect-ratio: 4 / 3;
+}
+
+.room-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: transparent;
+}
+
+/* Only your own camera is mirrored, like a mirror. */
+.room-video-local {
+  transform: scaleX(-1);
+}
+
+.room-tile-name {
+  position: absolute;
+  left: 6px;
+  bottom: 6px;
+  z-index: 1;
+  max-width: calc(100% - 12px);
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.65);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Finished calls as centered system lines in the chat history. */
+.call-line {
+  display: flex;
+  justify-content: center;
+  margin: 8px 0;
+}
+
+.call-line span {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+}
+
 /* ---------- mobile ---------- */
 
 @media (max-width: 700px) {

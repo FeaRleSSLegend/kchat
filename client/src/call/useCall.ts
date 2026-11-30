@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api } from "../api";
+import { loadIceServers as fetchIceServers } from "./ice";
+import { failureMessage, requestMedia } from "./media";
 import { playCallEnd, playConnect, playRing } from "./sounds";
 import type { CallStatus, CallType, SocketEvent } from "../types";
 
@@ -43,43 +44,6 @@ const IDLE: CallState = {
   startedAt: null,
 };
 
-function mediaErrorMessage(error: unknown): string | null {
-  const name = error instanceof DOMException ? error.name : "";
-  switch (name) {
-    case "NotAllowedError":
-    case "PermissionDeniedError":
-    case "SecurityError":
-      return "Microphone or camera access was denied. Allow access to start a call.";
-    case "NotFoundError":
-    case "DevicesNotFoundError":
-      return "No microphone or camera was found on this device.";
-    case "NotReadableError":
-    case "TrackStartError":
-    case "AbortError":
-      return "Your microphone or camera is already in use by another app.";
-    case "NotSupportedError":
-      return "This browser cannot start a call here. Use localhost or open the app over HTTPS.";
-    default:
-      return null;
-  }
-}
-
-function failureMessage(error: unknown): string {
-  return mediaErrorMessage(error) ?? "The call could not be started.";
-}
-
-function requestMedia(callType: CallType): Promise<MediaStream> {
-  const media = navigator.mediaDevices;
-  if (!media || typeof media.getUserMedia !== "function") {
-    return Promise.reject(
-      new DOMException("getUserMedia is unavailable", "NotSupportedError"),
-    );
-  }
-  const constraints: MediaStreamConstraints =
-    callType === "video" ? { audio: true, video: true } : { audio: true, video: false };
-  return media.getUserMedia(constraints);
-}
-
 export function useCall({
   send,
   token,
@@ -101,7 +65,6 @@ export function useCall({
     callType: CallType;
     sdp: string;
   } | null>(null);
-  const iceServersRef = useRef<RTCIceServer[] | null>(null);
   const startingRef = useRef(false);
   // Signaling frames are processed one at a time, in arrival order.
   const queueRef = useRef<Promise<void>>(Promise.resolve());
@@ -157,23 +120,10 @@ export function useCall({
     [cleanup],
   );
 
-  const loadIceServers = useCallback(async (): Promise<RTCIceServer[]> => {
-    if (iceServersRef.current) {
-      return iceServersRef.current;
-    }
-    if (!token) {
-      return [];
-    }
-    try {
-      const config = await api.ice(token);
-      const servers = Array.isArray(config?.iceServers) ? config.iceServers : [];
-      iceServersRef.current = servers;
-      return servers;
-    } catch {
-      // Calls between tabs on one machine work with host candidates alone.
-      return [];
-    }
-  }, [token]);
+  const loadIceServers = useCallback(
+    (): Promise<RTCIceServer[]> => fetchIceServers(token),
+    [token],
+  );
 
   const flushPending = useCallback(async (pc: RTCPeerConnection) => {
     const queued = pendingRef.current;

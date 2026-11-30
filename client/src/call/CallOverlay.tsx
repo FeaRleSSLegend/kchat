@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Phone, PhoneOff } from "lucide-react";
 import type { CallStatus, CallType } from "../types";
+import { VideoView } from "./VideoView";
 
 type Props = {
   status: CallStatus;
@@ -20,40 +21,6 @@ function formatElapsed(total: number): string {
   const minutes = Math.floor(total / 60);
   const seconds = total % 60;
   return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-}
-
-function VideoView({
-  stream,
-  className,
-  muted = false,
-}: {
-  stream: MediaStream | null;
-  className: string;
-  muted?: boolean;
-}) {
-  const ref = useRef<HTMLVideoElement>(null);
-
-  useEffect(() => {
-    const element = ref.current;
-    if (!element) {
-      return;
-    }
-    element.srcObject = stream;
-    return () => {
-      element.srcObject = null;
-    };
-  }, [stream]);
-
-  return (
-    <video
-      ref={ref}
-      className={className}
-      autoPlay
-      playsInline
-      muted={muted}
-      aria-hidden="true"
-    />
-  );
 }
 
 // A voice call has no video element, so the remote stream needs an audio
@@ -127,12 +94,70 @@ export function CallOverlay({
   }
 
   const isVideo = callType === "video";
+
+  // A connected call floats in the corner instead of covering the screen,
+  // so the conversation behind it stays readable and typeable.
+  if (status === "active") {
+    return (
+      <div
+        className={`call-float ${isVideo ? "call-float-video" : "call-float-voice"}`}
+        role="dialog"
+        aria-label={`${callType} call with ${peerName}`}
+      >
+        {isVideo ? (
+          <div className="call-media">
+            {remoteStream ? (
+              <VideoView stream={remoteStream} className="call-video-remote" />
+            ) : (
+              <div className="call-video-placeholder" aria-hidden="true" />
+            )}
+            {localStream ? (
+              <VideoView stream={localStream} className="call-video-local" muted />
+            ) : null}
+            {!remoteStream ? (
+              <span className="call-video-wait">Connecting...</span>
+            ) : null}
+          </div>
+        ) : (
+          <AudioView stream={remoteStream} />
+        )}
+
+        <div className="call-float-meta">
+          <span className="call-float-peer">{peerName}</span>
+          <span className="call-float-status">{formatElapsed(elapsed)}</span>
+        </div>
+
+        <div className="call-float-actions">
+          <button
+            type="button"
+            className={`call-button ${muted ? "call-button-muted" : ""}`}
+            onClick={onToggleMute}
+            aria-label={muted ? "Unmute microphone" : "Mute microphone"}
+            aria-pressed={muted}
+          >
+            {muted ? (
+              <MicOff size={20} aria-hidden="true" />
+            ) : (
+              <Mic size={20} aria-hidden="true" />
+            )}
+          </button>
+          <button
+            type="button"
+            className="call-button call-button-hangup"
+            onClick={onHangUp}
+            aria-label="Hang up"
+          >
+            <PhoneOff size={20} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Ringing (incoming or outgoing) keeps the fullscreen card: there is
+  // nothing to do but accept or decline.
   const statusText =
-    status === "incoming"
-      ? `Incoming ${callType} call`
-      : status === "outgoing"
-        ? "Calling..."
-        : formatElapsed(elapsed);
+    status === "incoming" ? `Incoming ${callType} call` : "Calling...";
 
   return (
     <div
@@ -151,9 +176,6 @@ export function CallOverlay({
             )}
             {localStream ? (
               <VideoView stream={localStream} className="call-video-local" muted />
-            ) : null}
-            {status === "active" && !remoteStream ? (
-              <span className="call-video-wait">Connecting...</span>
             ) : null}
           </div>
         ) : (

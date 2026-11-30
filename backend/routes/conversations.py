@@ -43,6 +43,16 @@ def conversation_messages(
     return db.messages(conversation_id)
 
 
+@router.get("/api/conversations/{conversation_id}/calls")
+def conversation_calls(
+    conversation_id: int, user: dict[str, Any] = Depends(get_current_user)
+) -> list[dict[str, Any]]:
+    """Call history for one conversation; members only."""
+    if not db.is_member(conversation_id, user["id"]):
+        raise HTTPException(status_code=403, detail="You are not a member of this conversation.")
+    return db.call_logs(conversation_id)
+
+
 @router.post("/api/conversations/{conversation_id}/messages")
 async def send_message(
     conversation_id: int,

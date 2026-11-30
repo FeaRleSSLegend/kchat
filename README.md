@@ -11,8 +11,8 @@ cd backend && python3 -m uvicorn main:app --host 0.0.0.0 --port 8000
 ## WebSocket protocol
 
 Everything the browser sends to `/ws?token=<token>` is one JSON object with a
-`type`. Chat messages travel over this TCP socket; nothing is written to the
-database except chat messages.
+`type`. Chat messages travel over this TCP socket; the only rows written to the
+database are chat messages and `call_logs` entries (see Calls).
 
 Client → server:
 
@@ -23,6 +23,11 @@ Client → server:
 - `{"type": "ice_candidate", "toUserId": <int>, "candidate": <object>}` — one WebRTC ICE candidate.
 - `{"type": "call_reject", "toUserId": <int>}` — decline a call.
 - `{"type": "call_end", "toUserId": <int>}` — hang up.
+- `{"type": "room_join", "conversationId": <int>}` — join (or create) a group's call room.
+- `{"type": "room_leave", "conversationId": <int>}` — leave that room.
+- `{"type": "room_offer", "conversationId": <int>, "toUserId": <int>, "sdp": <string>}` — mesh offer to one participant.
+- `{"type": "room_answer", "conversationId": <int>, "toUserId": <int>, "sdp": <string>}` — mesh answer to one participant.
+- `{"type": "room_ice", "conversationId": <int>, "toUserId": <int>, "candidate": <object>}` — one mesh ICE candidate.
 
 Server → client:
 
@@ -31,19 +36,49 @@ Server → client:
 - `{"type": "new_message", "message": {...}}`
 - Call frames are forwarded unchanged, plus `"fromUserId"`: `call_offer`,
   `call_answer`, `ice_candidate`, `call_reject`, `call_end`.
+- `{"type": "call_log", "log": {...}}` — a call finished; every member of the
+  conversation gets the saved row (also returned by
+  `GET /api/conversations/{id}/calls`).
+- `{"type": "room_state", "conversationId": <int>, "participants": [{"userId": <int>, "username": <string>}]}` —
+  sent to every group member whenever someone joins or leaves a room (and to
+  newly connected sockets for each open room).
+- Room frames are forwarded unchanged, plus `"fromUserId"`: `room_offer`,
+  `room_answer`, `room_ice` — only between two participants of the same room.
 - `{"type": "error", "message": <string>}` — the message you sent was refused.
 - `{"type": "call_error", "message": <string>}` — a call could not start, for
   example `{"type": "call_error", "message": "User is offline."}`.
 
-Unknown types, missing fields, or a `call_offer` between people who are not both
+Unknown types, missing fields, or a message between people who are not both
 members of the conversation return an error to the sender and change nothing.
+Room messages are further checked: only group conversations, only your own
+join/leave, and only participants may signal each other (max 8 per room).
+Disconnecting removes you from every room and ends your calls.
 
 ## Calls
 
-Calls are 1:1, in direct messages only. Signaling (offer, answer, ICE candidate,
-reject, hang-up) travels over the same TCP WebSocket as chat, while the audio and
-video themselves travel peer-to-peer with WebRTC over UDP — the server never sees
-or stores media, and calls are not saved as messages.
+Calls are 1:1 in direct messages, plus group call rooms in group chats.
+Signaling (offer, answer, ICE candidate, reject, hang-up, room join/leave)
+travels over the same TCP WebSocket as chat, while the audio and video
+themselves travel peer-to-peer with WebRTC over UDP — the server never sees or
+stores media. A connected call does not block the chat: messages can be sent
+and received during a call.
+
+When a 1:1 call finishes, one `call_logs` row is saved (status `completed`,
+`declined`, `missed`, or `failed`; a call nobody answers within 45 seconds is
+`missed`) and shown in the chat as a system line such as "Voice call, 7 min",
+"Missed video call", or "Declined". Each group room session saves one row per
+participant; when the last person leaves, the members see one line such as
+"Group call ended, 12 min, 3 people joined." The history comes from
+`GET /api/conversations/{id}/calls`, which only members of that conversation
+may read.
+
+Group rooms: the header "Start call" button in a group chat joins (and thereby
+creates) a room. Everyone in the group sees a banner at the top of the chat
+("1 person is in the call. Join the call." / "N people are in the call. Join
+the conversation."), and anyone can join or leave freely — joining never rings
+anyone. The client keeps one `RTCPeerConnection` per other participant (the
+server caps rooms at 8), and the room disappears when its last participant
+leaves or disconnects.
 
 `GET /api/ice` returns the `iceServers` list from the `ICE_SERVERS` environment
 variable (a JSON string, e.g.

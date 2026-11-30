@@ -15,6 +15,11 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def call_log_time() -> str:
+    """Millisecond precision so two call rooms back to back never touch."""
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
 def public_user(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
     return {"id": row["id"], "username": row["username"]}
 
@@ -27,6 +32,20 @@ def message_payload(row: sqlite3.Row) -> dict[str, Any]:
         "senderUsername": row["sender_username"],
         "content": row["content"],
         "createdAt": row["created_at"],
+    }
+
+
+def call_log_payload(row: sqlite3.Row) -> dict[str, Any]:
+    return {
+        "id": row["id"],
+        "conversationId": row["conversation_id"],
+        "callerId": row["caller_id"],
+        "calleeId": row["callee_id"],
+        "callType": row["call_type"],
+        "status": row["status"],
+        "startedAt": row["started_at"],
+        "endedAt": row["ended_at"],
+        "duration": row["duration_seconds"],
     }
 
 
@@ -83,6 +102,18 @@ class Database:
             """
         )
         self._conn.commit()
+        self._apply_migrations()
+
+    def _apply_migrations(self) -> None:
+        """Run every migration script once, in filename order.
+
+        The scripts are idempotent (CREATE TABLE IF NOT EXISTS), so applying
+        them on every startup is safe.
+        """
+        scripts = sorted((Path(__file__).resolve().parent / "migrations").glob("*.sql"))
+        with self._lock, self._conn:
+            for script in scripts:
+                self._conn.executescript(script.read_text(encoding="utf-8"))
 
     def create_user(self, username: str, password_hash: str) -> dict[str, Any]:
         with self._lock, self._conn:
@@ -139,6 +170,13 @@ class Database:
                 (conversation_id, user_id),
             ).fetchone()
         return row is not None
+
+    def conversation_type(self, conversation_id: int) -> str | None:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT type FROM conversations WHERE id = ?", (conversation_id,)
+            ).fetchone()
+        return str(row["type"]) if row is not None else None
 
     def member_ids(self, conversation_id: int) -> list[int]:
         with self._lock:
@@ -324,6 +362,61 @@ class Database:
                 (message_id,),
             ).fetchone()
         return message_payload(row)
+
+    def insert_call_log(
+        self,
+        conversation_id: int,
+        caller_id: int,
+        callee_id: int | None,
+        call_type: str,
+        status: str,
+        started_at: str,
+        ended_at: str | None = None,
+    ) -> dict[str, Any]:
+        ended = ended_at or call_log_time()
+        duration = max(
+            0,
+            int(
+                (
+                    datetime.fromisoformat(ended) - datetime.fromisoformat(started_at)
+                ).total_seconds()
+            ),
+        )
+        with self._lock, self._conn:
+            cursor = self._conn.execute(
+                """
+                INSERT INTO call_logs
+                    (conversation_id, caller_id, callee_id, call_type, status,
+                     started_at, ended_at, duration_seconds)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    conversation_id,
+                    caller_id,
+                    callee_id,
+                    call_type,
+                    status,
+                    started_at,
+                    ended,
+                    duration,
+                ),
+            )
+            row = self._conn.execute(
+                "SELECT * FROM call_logs WHERE id = ?", (int(cursor.lastrowid),)
+            ).fetchone()
+        return call_log_payload(row)
+
+    def call_logs(self, conversation_id: int) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM call_logs
+                WHERE conversation_id = ?
+                ORDER BY id ASC
+                """,
+                (conversation_id,),
+            ).fetchall()
+        return [call_log_payload(row) for row in rows]
 
 
 db = Database(DB_PATH)

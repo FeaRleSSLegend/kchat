@@ -1,5 +1,6 @@
 import type {
   AuthResponse,
+  CallLog,
   Conversation,
   IceConfig,
   LabMode,
@@ -129,6 +130,10 @@ export const api = {
 
   messages(token: string, conversationId: number): Promise<Message[]> {
     return request<Message[]>(`/conversations/${conversationId}/messages`, { token });
+  },
+
+  callLogs(token: string, conversationId: number): Promise<CallLog[]> {
+    return request<CallLog[]>(`/conversations/${conversationId}/calls`, { token });
   },
 
   sendMessage(

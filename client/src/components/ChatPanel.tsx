@@ -2,26 +2,39 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { ArrowLeft, Phone, Send, UserPlus, Video } from "lucide-react";
 import { apiErrorMessage } from "../api";
-import { formatTime } from "../format";
-import type { CallType, Conversation, Message, User } from "../types";
+import { callLines, formatTime } from "../format";
+import type { CallLine } from "../format";
+import type {
+  CallLog,
+  CallType,
+  Conversation,
+  Message,
+  RoomParticipant,
+  User,
+} from "../types";
 import { Avatar } from "./Avatar";
 
 type Props = {
   conversation: Conversation | null;
   currentUser: User;
   messages: Message[];
+  callLogs: CallLog[];
   loading: boolean;
   onlineIds: Set<number>;
   error: string;
   callBusy: boolean;
+  roomParticipants: RoomParticipant[] | null;
+  roomBusy: boolean;
   onSend: (content: string) => Promise<void>;
   onBack: () => void;
   onOpenNewChat: () => void;
   onCall: (callType: CallType) => void;
+  onJoinCall: () => void;
 };
 
 type RenderItem =
   | { kind: "date"; key: string; label: string }
+  | { kind: "call"; key: string; label: string }
   | { kind: "message"; key: string; message: Message; grouped: boolean };
 
 function dayKey(iso: string): string {
@@ -65,14 +78,18 @@ export function ChatPanel({
   conversation,
   currentUser,
   messages,
+  callLogs,
   loading,
   onlineIds,
   error,
   callBusy,
+  roomParticipants,
+  roomBusy,
   onSend,
   onBack,
   onOpenNewChat,
   onCall,
+  onJoinCall,
 }: Props) {
   const [draft, setDraft] = useState("");
   const [localError, setLocalError] = useState("");
@@ -87,31 +104,76 @@ export function ChatPanel({
     setLocalError("");
   }, [conversationId]);
 
+  // Finished calls as chat-history lines. A group room that is still open
+  // is held back until its last participant leaves.
+  const historyLines = useMemo(
+    () => callLines(callLogs, (roomParticipants?.length ?? 0) > 0),
+    [callLogs, roomParticipants],
+  );
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
-  }, [messages, loading, conversationId]);
+  }, [messages, historyLines, loading, conversationId]);
 
   const renderItems = useMemo(() => {
+    type Entry = {
+      time: string;
+      kind: "message" | "call";
+      message: Message | null;
+      line: CallLine | null;
+    };
+    const entries: Entry[] = [
+      ...messages.map((message) => ({
+        time: message.createdAt,
+        kind: "message" as const,
+        message,
+        line: null,
+      })),
+      ...historyLines.map((line) => ({
+        time: line.createdAt,
+        kind: "call" as const,
+        message: null,
+        line,
+      })),
+    ];
+    entries.sort((a, b) => {
+      if (a.time !== b.time) {
+        return a.time < b.time ? -1 : 1;
+      }
+      return a.kind === b.kind ? 0 : a.kind === "message" ? -1 : 1;
+    });
+
     const items: RenderItem[] = [];
     let previous: Message | null = null;
-    for (const message of messages) {
-      const day = dayKey(message.createdAt);
-      if (!previous || dayKey(previous.createdAt) !== day) {
+    let lastDay: string | null = null;
+
+    for (const entry of entries) {
+      const day = dayKey(entry.time);
+      if (day !== lastDay) {
+        const marker = entry.kind === "message" ? entry.message!.id : entry.line!.id;
         items.push({
           kind: "date",
-          key: `date-${day}-${message.id}`,
-          label: dateLabel(message.createdAt),
+          key: `date-${day}-${marker}`,
+          label: dateLabel(entry.time),
         });
+        lastDay = day;
+        previous = null;
       }
-      const grouped =
-        previous !== null &&
-        previous.senderId === message.senderId &&
-        dayKey(previous.createdAt) === day;
+
+      if (entry.kind === "call") {
+        items.push({ kind: "call", key: entry.line!.id, label: entry.line!.text });
+        // A call line splits message grouping, like WhatsApp does.
+        previous = null;
+        continue;
+      }
+
+      const message = entry.message!;
+      const grouped = previous !== null && previous.senderId === message.senderId;
       items.push({ kind: "message", key: `message-${message.id}`, message, grouped });
       previous = message;
     }
     return items;
-  }, [messages]);
+  }, [messages, historyLines]);
 
   const resizeTextarea = () => {
     const el = textareaRef.current;
@@ -159,12 +221,15 @@ export function ChatPanel({
   };
 
   const isDm = conversation?.type === "dm";
+  const isGroup = conversation?.type === "group";
   const isOnline =
     isDm &&
     conversation?.otherUserId != null &&
     onlineIds.has(conversation.otherUserId);
   const canCall =
     isDm && conversation != null && conversation.otherUserId !== null;
+  const inRoom =
+    roomParticipants?.some((entry) => entry.userId === currentUser.id) ?? false;
   const shownError = error || localError;
 
   return (
@@ -222,9 +287,39 @@ export function ChatPanel({
                 </button>
               </div>
             ) : null}
+
+            {isGroup ? (
+              <div className="chat-actions">
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={onJoinCall}
+                  disabled={roomBusy || inRoom}
+                  aria-label="Start call"
+                  title="Start call"
+                >
+                  <Phone size={20} aria-hidden="true" />
+                </button>
+              </div>
+            ) : null}
           </>
         ) : null}
       </header>
+
+      {isGroup && roomParticipants && roomParticipants.length > 0 ? (
+        <div className="room-banner" role="status">
+          <button
+            type="button"
+            className="room-banner-button"
+            onClick={onJoinCall}
+            disabled={roomBusy || inRoom}
+          >
+            {roomParticipants.length === 1
+              ? `${roomParticipants[0].username} is in the call. Join the call.`
+              : `${roomParticipants.length} people are in the call. Join the conversation.`}
+          </button>
+        </div>
+      ) : null}
 
       <div className="message-list" role="log" aria-live="polite">
         {!conversation ? (
@@ -268,7 +363,7 @@ export function ChatPanel({
           </div>
         ) : loading && messages.length === 0 ? (
           <div className="message-status">Loading messages...</div>
-        ) : messages.length === 0 ? (
+        ) : messages.length === 0 && historyLines.length === 0 ? (
           <div className="message-status">
             No messages yet. Say hello to {conversation.name}.
           </div>
@@ -276,6 +371,10 @@ export function ChatPanel({
           renderItems.map((item) =>
             item.kind === "date" ? (
               <div className="date-separator" key={item.key}>
+                <span>{item.label}</span>
+              </div>
+            ) : item.kind === "call" ? (
+              <div className="call-line" key={item.key}>
                 <span>{item.label}</span>
               </div>
             ) : (

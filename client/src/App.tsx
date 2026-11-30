@@ -2,7 +2,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleUser, MessageCircle, UserPlus, Users, WifiOff } from "lucide-react";
 import { api, ApiError, isUnauthorized } from "./api";
 import { CallOverlay } from "./call/CallOverlay";
+import { RoomPanel } from "./call/RoomPanel";
 import { useCall } from "./call/useCall";
+import { useRoomCall } from "./call/useRoomCall";
 import { AuthScreen } from "./components/AuthScreen";
 import { Avatar } from "./components/Avatar";
 import { ChatListColumn } from "./components/ChatListColumn";
@@ -13,9 +15,11 @@ import type { PanelKind } from "./components/SidePanels";
 import { activityTime, mergeMessages } from "./format";
 import type {
   AuthResponse,
+  CallLog,
   CallType,
   Conversation,
   Message,
+  RoomParticipant,
   SocketEvent,
   User,
 } from "./types";
@@ -40,6 +44,10 @@ export default function App() {
   const [socketError, setSocketError] = useState("");
   const [onlineIds, setOnlineIds] = useState<Set<number>>(() => new Set());
   const [unread, setUnread] = useState<Record<number, number>>({});
+  // Finished calls for the open conversation, shown as system lines.
+  const [callLogs, setCallLogs] = useState<CallLog[]>([]);
+  // Who is in each group's call room right now, per conversation.
+  const [roomStates, setRoomStates] = useState<Record<number, RoomParticipant[]>>({});
 
   const [panel, setPanel] = useState<PanelKind | "none">("none");
   const [panelContent, setPanelContent] = useState<PanelKind>("new");
@@ -50,6 +58,8 @@ export default function App() {
   const messagesRequestRef = useRef(0);
   // Set once the call engine is mounted; receives the signaling frames.
   const callEventRef = useRef<((event: SocketEvent) => void) | null>(null);
+  // Set once the group room engine is mounted; receives room frames.
+  const roomEventRef = useRef<((event: SocketEvent) => void) | null>(null);
 
   useEffect(() => {
     conversationsRef.current = conversations;
@@ -101,6 +111,8 @@ export default function App() {
     setSocketError("");
     setOnlineIds(new Set());
     setUnread({});
+    setCallLogs([]);
+    setRoomStates({});
     setBootError("");
     setBooting(false);
     setPanel("none");
@@ -220,6 +232,7 @@ export default function App() {
         case "error":
           setSocketError(event.message);
           callEventRef.current?.(event);
+          roomEventRef.current?.(event);
           break;
         case "call_offer":
         case "call_answer":
@@ -228,6 +241,26 @@ export default function App() {
         case "call_end":
         case "call_error":
           callEventRef.current?.(event);
+          break;
+        case "call_log":
+          setCallLogs((previous) =>
+            activeIdRef.current === event.log.conversationId &&
+            !previous.some((entry) => entry.id === event.log.id)
+              ? [...previous, event.log]
+              : previous,
+          );
+          break;
+        case "room_state":
+          setRoomStates((previous) => ({
+            ...previous,
+            [event.conversationId]: event.participants,
+          }));
+          roomEventRef.current?.(event);
+          break;
+        case "room_offer":
+        case "room_answer":
+        case "room_ice":
+          roomEventRef.current?.(event);
           break;
         default:
           break;
@@ -253,6 +286,7 @@ export default function App() {
       setMessagesLoading(true);
       setMessageError("");
       setSocketError("");
+      setCallLogs([]);
 
       const requestId = messagesRequestRef.current + 1;
       messagesRequestRef.current = requestId;
@@ -261,6 +295,21 @@ export default function App() {
         setMessagesLoading(false);
         return;
       }
+
+      // Call history is not critical: if it fails, the chat still opens.
+      api
+        .callLogs(token, conversationId)
+        .then((logs) => {
+          if (
+            messagesRequestRef.current === requestId &&
+            activeIdRef.current === conversationId
+          ) {
+            setCallLogs(logs);
+          }
+        })
+        .catch(() => {
+          // Messages matter more than call history.
+        });
 
       try {
         const history = await api.messages(token, conversationId);
@@ -289,6 +338,8 @@ export default function App() {
 
   const handleReconnect = useCallback(() => {
     void loadConversations();
+    // Fresh room snapshots arrive from the server on every connect.
+    setRoomStates({});
 
     const conversationId = activeIdRef.current;
     if (conversationId === null || !token) {
@@ -311,6 +362,19 @@ export default function App() {
         if (isUnauthorized(error)) {
           logout();
         }
+      });
+    api
+      .callLogs(token, conversationId)
+      .then((logs) => {
+        if (
+          activeIdRef.current === conversationId &&
+          messagesRequestRef.current === requestId
+        ) {
+          setCallLogs(logs);
+        }
+      })
+      .catch(() => {
+        // Call history is not critical.
       });
   }, [token, loadConversations, logout]);
 
@@ -335,6 +399,29 @@ export default function App() {
       callEventRef.current = null;
     };
   }, [call.handleEvent]);
+
+  const room = useRoomCall({
+    send,
+    token,
+    meId: user?.id ?? null,
+    socketStatus,
+  });
+
+  useEffect(() => {
+    roomEventRef.current = room.handleEvent;
+    return () => {
+      roomEventRef.current = null;
+    };
+  }, [room.handleEvent]);
+
+  // The header button and the room banner both join (and thereby create)
+  // the group's call room.
+  const joinCall = useCallback(() => {
+    if (activeId === null) {
+      return;
+    }
+    void room.join(activeId);
+  }, [activeId, room.join]);
 
   const startCall = useCallback(
     (conversation: Conversation, callType: CallType) => {
@@ -578,6 +665,13 @@ export default function App() {
   const shownPanelKind: PanelKind =
     panel !== "none" ? panel : panelContent;
 
+  const roomUsernames: Record<number, string> = {};
+  if (room.conversationId !== null) {
+    for (const entry of roomStates[room.conversationId] ?? []) {
+      roomUsernames[entry.userId] = entry.username;
+    }
+  }
+
   return (
     <div className="app-root">
       {socketStatus !== "open" ? (
@@ -667,10 +761,15 @@ export default function App() {
           conversation={activeConversation}
           currentUser={user}
           messages={messages}
+          callLogs={callLogs}
           loading={messagesLoading}
           onlineIds={onlineIds}
           error={messageError || socketError}
           callBusy={call.busy}
+          roomParticipants={
+            activeId !== null ? (roomStates[activeId] ?? null) : null
+          }
+          roomBusy={room.starting}
           onSend={sendMessage}
           onBack={closeConversation}
           onOpenNewChat={() => openPanel("new")}
@@ -679,6 +778,7 @@ export default function App() {
               startCall(activeConversation, callType);
             }
           }}
+          onJoinCall={joinCall}
         />
 
         <nav className="tab-bar" aria-label="Primary">
@@ -741,6 +841,23 @@ export default function App() {
       {call.notice ? (
         <div className="call-notice" role="alert">
           {call.notice}
+        </div>
+      ) : null}
+
+      {room.conversationId !== null ? (
+        <RoomPanel
+          localStream={room.localStream}
+          remotes={room.remotes}
+          usernames={roomUsernames}
+          muted={room.muted}
+          onToggleMute={room.toggleMute}
+          onLeave={room.leave}
+        />
+      ) : null}
+
+      {room.notice ? (
+        <div className="call-notice" role="alert">
+          {room.notice}
         </div>
       ) : null}
 

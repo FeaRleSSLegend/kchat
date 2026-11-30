@@ -61,6 +61,27 @@ export type IceConfig = {
   iceServers: RTCIceServer[];
 };
 
+export type CallLogStatus = "completed" | "declined" | "missed" | "failed";
+
+// One row from GET /api/conversations/{id}/calls. Group rows use
+// callType "group", store the participant in callerId, and leave calleeId null.
+export type CallLog = {
+  id: number;
+  conversationId: number;
+  callerId: number;
+  calleeId: number | null;
+  callType: CallType | "group";
+  status: CallLogStatus;
+  startedAt: string;
+  endedAt: string;
+  duration: number;
+};
+
+export type RoomParticipant = {
+  userId: number;
+  username: string;
+};
+
 export type SocketEvent =
   | { type: "presence_list"; userIds: number[] }
   | { type: "presence"; userId: number; online: boolean }
@@ -78,4 +99,28 @@ export type SocketEvent =
   | { type: "call_reject"; fromUserId: number }
   | { type: "call_end"; fromUserId: number }
   | { type: "call_error"; message: string }
+  | { type: "call_log"; log: CallLog }
+  | {
+      type: "room_state";
+      conversationId: number;
+      participants: RoomParticipant[];
+    }
+  | {
+      type: "room_offer";
+      fromUserId: number;
+      conversationId: number;
+      sdp: string;
+    }
+  | {
+      type: "room_answer";
+      fromUserId: number;
+      conversationId: number;
+      sdp: string;
+    }
+  | {
+      type: "room_ice";
+      fromUserId: number;
+      conversationId: number;
+      candidate: RTCIceCandidateInit;
+    }
   | { type: "pong" };
