@@ -1,0 +1,54 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"                 # ASSUMED: must match server's python3 --version
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pytest httpx
+
+      - name: Run tests
+        run: pytest -q
+
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - name: Deploy to EC2 over SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ubuntu
+          key: ${{ secrets.EC2_DEPLOY_KEY }}
+          script: |
+            cd ~/kchat                                        # ASSUMED: confirm path on server
+            git pull origin main
+            cd client && npm ci && npm run build && cd ..
+            cd backend
+            source ../.venv/bin/activate                      # ASSUMED: confirm venv location
+            pip install -r requirements.txt
+            tmux send-keys -t kchat C-c                       # ASSUMED: confirm session name
+            tmux send-keys -t kchat "python3 -m uvicorn main:app --host 127.0.0.1 --port 8000" C-m
+            sleep 3
+            curl -fsS https://kazu-chat.duckdns.org/ > /dev/null
