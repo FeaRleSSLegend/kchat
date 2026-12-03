@@ -29,7 +29,7 @@ jobs:
       - name: Run tests
         run: pytest -q
 
-  deploy:
+    deploy:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -42,13 +42,18 @@ jobs:
           username: ubuntu
           key: ${{ secrets.EC2_DEPLOY_KEY }}
           script: |
-            cd ~/kchat                                        # ASSUMED: confirm path on server
-            git pull origin main
-            cd client && npm ci && npm run build && cd ..
+            set -e
+            cd ~/kchat
+            if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+              echo "Tracked files modified on server, aborting"
+              exit 1
+            fi
+            git pull --ff-only origin main
+            (cd client && npm ci && npm run build)
             cd backend
-            source ../.venv/bin/activate                      # ASSUMED: confirm venv location
-            pip install -r requirements.txt
-            tmux send-keys -t kchat C-c                       # ASSUMED: confirm session name
-            tmux send-keys -t kchat "python3 -m uvicorn main:app --host 127.0.0.1 --port 8000" C-m
-            sleep 3
+            .venv/bin/pip install -r requirements.txt
+            tmux send-keys -t kchat C-c
+            sleep 2
+            tmux send-keys -t kchat "cd ~/kchat/backend && .venv/bin/uvicorn main:app --host 127.0.0.1 --port 8000" C-m
+            sleep 5
             curl -fsS https://kazu-chat.duckdns.org/ > /dev/null
