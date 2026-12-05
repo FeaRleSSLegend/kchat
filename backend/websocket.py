@@ -538,6 +538,23 @@ async def websocket_endpoint(websocket: WebSocket, token: str | None = Query(def
                 await handle_room_event(websocket, user_id, str(user["username"]), data)
                 continue
 
+            if event_type == "typing":
+                # Relayed to the other members only; never stored.
+                conversation_id = parse_int(data.get("conversationId"))
+                if conversation_id is None or not db.is_member(conversation_id, user_id):
+                    continue
+                await manager.send_to_users(
+                    [m for m in db.member_ids(conversation_id) if m != user_id],
+                    {
+                        "type": "typing",
+                        "conversationId": conversation_id,
+                        "userId": user_id,
+                        "username": str(user["username"]),
+                        "typing": data.get("typing") is True,
+                    },
+                )
+                continue
+
             if event_type != "message":
                 await websocket.send_json(
                     {"type": "error", "message": "Unsupported socket event."}
@@ -569,7 +586,14 @@ async def websocket_endpoint(websocket: WebSocket, token: str | None = Query(def
                 )
                 continue
 
-            message, member_ids = services.save_message(conversation_id, user_id, content)
+            reply_to_id = parse_int(data.get("replyToId"))
+            if not services.valid_reply(conversation_id, reply_to_id):
+                await websocket.send_json({"type": "error", "message": services.BAD_REPLY})
+                continue
+
+            message, member_ids = services.save_message(
+                conversation_id, user_id, content, reply_to_id=reply_to_id
+            )
             await manager.send_to_users(
                 member_ids,
                 {"type": "new_message", "message": message},

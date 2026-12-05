@@ -1,4 +1,28 @@
-import type { CallLog, Conversation, Message } from "./types";
+import type { AttachmentKind, CallLog, Conversation, Message } from "./types";
+
+/** One line standing in for a message in previews and reply quotes. */
+export function messageSummary(
+  content: string,
+  kind: AttachmentKind | null | undefined,
+  name: string | null | undefined,
+): string {
+  if (!kind) {
+    return content;
+  }
+  const label = {
+    image: "📷 Photo",
+    video: "🎥 Video",
+    voice: "🎤 Voice message",
+    audio: "🎵 Audio",
+    file: `📄 ${name ?? "File"}`,
+  }[kind];
+  return content ? `${label}: ${content}` : label;
+}
+
+export function formatClock(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, {
   hour: "numeric",
@@ -51,13 +75,18 @@ export function conversationPreview(
   if (!message) {
     return conversation.type === "group" ? "New group" : "No messages yet";
   }
+  const text = messageSummary(
+    message.content,
+    message.attachment?.kind,
+    message.attachment?.name,
+  );
   if (message.senderId === currentUserId) {
-    return `You: ${message.content}`;
+    return `You: ${text}`;
   }
   if (conversation.type === "group") {
-    return `${message.senderUsername}: ${message.content}`;
+    return `${message.senderUsername}: ${text}`;
   }
-  return message.content;
+  return text;
 }
 
 export function activityTime(conversation: Conversation): string {

@@ -1,6 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadIceServers as fetchIceServers } from "./ice";
 import { failureMessage, requestMedia } from "./media";
+import {
+  addOfferTracks,
+  claimVideoSender,
+  openCamera,
+  openStateChannel,
+  withTrack,
+} from "./peerMedia";
+import type { MediaState } from "./peerMedia";
 import { playCallEnd, playConnect, playRing } from "./sounds";
 import type { CallStatus, CallType, SocketEvent } from "../types";
 
@@ -27,6 +35,8 @@ type CallState = {
   peerId: number | null;
   peerName: string;
   muted: boolean;
+  camera: boolean;
+  remoteMedia: MediaState;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
   startedAt: number | null;
@@ -39,6 +49,8 @@ const IDLE: CallState = {
   peerId: null,
   peerName: "",
   muted: false,
+  camera: false,
+  remoteMedia: { muted: false, camera: false },
   localStream: null,
   remoteStream: null,
   startedAt: null,
@@ -66,6 +78,9 @@ export function useCall({
     sdp: string;
   } | null>(null);
   const startingRef = useRef(false);
+  const videoSenderRef = useRef<RTCRtpSender | null>(null);
+  const sendStateRef = useRef<() => void>(() => {});
+  const cameraBusyRef = useRef(false);
   // Signaling frames are processed one at a time, in arrival order.
   const queueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -95,6 +110,8 @@ export function useCall({
       }
       pcRef.current = null;
     }
+    videoSenderRef.current = null;
+    sendStateRef.current = () => {};
     pendingRef.current = [];
     incomingRef.current = null;
     startingRef.current = false;
@@ -161,15 +178,14 @@ export function useCall({
       };
 
       pc.ontrack = (event) => {
-        let stream = event.streams[0];
-        if (!stream) {
-          stream = stateRef.current.remoteStream ?? new MediaStream();
-          if (!stream.getTracks().includes(event.track)) {
-            stream.addTrack(event.track);
-          }
-        }
-        patch({ remoteStream: stream });
+        patch({ remoteStream: withTrack(stateRef.current.remoteStream, event.track) });
       };
+
+      sendStateRef.current = openStateChannel(
+        pc,
+        () => ({ muted: stateRef.current.muted, camera: stateRef.current.camera }),
+        (remoteMedia) => patch({ remoteMedia }),
+      );
 
       pc.onconnectionstatechange = () => {
         if (pc.connectionState === "failed") {
@@ -213,13 +229,13 @@ export function useCall({
           remoteStream: null,
           startedAt: null,
           muted: false,
+          camera: stream.getVideoTracks().length > 0,
+          remoteMedia: { muted: false, camera: false },
         });
 
         const pc = createPeerConnection(iceServers);
         pcRef.current = pc;
-        for (const track of stream.getTracks()) {
-          pc.addTrack(track, stream);
-        }
+        videoSenderRef.current = addOfferTracks(pc, stream);
 
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -267,16 +283,21 @@ export function useCall({
         localStream: stream,
         remoteStream: null,
         muted: false,
+        camera: stream.getVideoTracks().length > 0,
       });
 
       const pc = createPeerConnection(iceServers);
       pcRef.current = pc;
-      for (const track of stream.getTracks()) {
+      for (const track of stream.getAudioTracks()) {
         pc.addTrack(track, stream);
       }
 
       await pc.setRemoteDescription({ type: "offer", sdp: incoming.sdp });
       await flushPending(pc);
+      videoSenderRef.current = await claimVideoSender(
+        pc,
+        () => localStreamRef.current?.getVideoTracks()[0] ?? null,
+      );
       const answer = await pc.createAnswer();
       await pc.setLocalDescription(answer);
       const sent = send({
@@ -332,7 +353,61 @@ export function useCall({
       track.enabled = !muted;
     }
     patch({ muted });
+    sendStateRef.current();
   }, [patch]);
+
+  const toggleCamera = useCallback(async () => {
+    const stream = localStreamRef.current;
+    const pc = pcRef.current;
+    if (!stream || !pc || cameraBusyRef.current) {
+      return;
+    }
+    cameraBusyRef.current = true;
+    try {
+      let track: MediaStreamTrack | null = null;
+      if (!stateRef.current.camera) {
+        track = await openCamera();
+        if (pcRef.current !== pc) {
+          // The call ended while the permission prompt was open.
+          track.stop();
+          return;
+        }
+      }
+      const current = localStreamRef.current ?? stream;
+      for (const old of current.getVideoTracks()) {
+        old.stop();
+      }
+      const next = track
+        ? withTrack(current, track)
+        : new MediaStream(current.getAudioTracks());
+      localStreamRef.current = next;
+      patch({ camera: track !== null, localStream: next });
+      await videoSenderRef.current?.replaceTrack(track);
+      sendStateRef.current();
+    } catch (error) {
+      setNotice(failureMessage(error));
+    } finally {
+      cameraBusyRef.current = false;
+    }
+  }, [patch]);
+
+  // A camera that is unplugged or taken over ends its track: show it as off.
+  useEffect(() => {
+    const track = state.localStream?.getVideoTracks()[0];
+    if (!track) {
+      return;
+    }
+    const lost = () => {
+      setNotice("Your camera stopped.");
+      void toggleCamera();
+    };
+    if (track.readyState === "ended") {
+      lost();
+      return;
+    }
+    track.addEventListener("ended", lost);
+    return () => track.removeEventListener("ended", lost);
+  }, [state.localStream, toggleCamera]);
 
   const processEvent = useCallback(
     async (event: SocketEvent) => {
@@ -505,6 +580,8 @@ export function useCall({
     callType: state.callType,
     peerName: state.peerName,
     muted: state.muted,
+    camera: state.camera,
+    remoteMedia: state.remoteMedia,
     localStream: state.localStream,
     remoteStream: state.remoteStream,
     startedAt: state.startedAt,
@@ -516,6 +593,7 @@ export function useCall({
     declineCall,
     hangUp,
     toggleMute,
+    toggleCamera,
     handleEvent,
   };
 }

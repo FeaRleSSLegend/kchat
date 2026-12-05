@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent } from "react";
-import { ArrowLeft, Phone, Send, UserPlus, Video } from "lucide-react";
-import { apiErrorMessage } from "../api";
-import { callLines, formatTime } from "../format";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, Phone, UserPlus, Video } from "lucide-react";
+import type { UploadOptions } from "../api";
+import { callLines } from "../format";
 import type { CallLine } from "../format";
 import type {
   CallLog,
@@ -13,6 +12,9 @@ import type {
   User,
 } from "../types";
 import { Avatar } from "./Avatar";
+import { Composer } from "./Composer";
+import { MessageBubble } from "./MessageBubble";
+import { TypingBubble } from "./TypingBubble";
 
 type Props = {
   conversation: Conversation | null;
@@ -25,11 +27,14 @@ type Props = {
   callBusy: boolean;
   roomParticipants: RoomParticipant[] | null;
   roomBusy: boolean;
-  onSend: (content: string) => Promise<void>;
+  typingNames: string[];
+  onSend: (content: string, replyToId: number | null) => Promise<void>;
+  onSendFile: (conversationId: number, file: Blob, options: UploadOptions) => Promise<void>;
+  onTyping: (conversationId: number, typing: boolean) => void;
   onBack: () => void;
   onOpenNewChat: () => void;
   onCall: (callType: CallType) => void;
-  onJoinCall: () => void;
+  onJoinCall: (withCamera?: boolean) => void;
 };
 
 type RenderItem =
@@ -85,24 +90,46 @@ export function ChatPanel({
   callBusy,
   roomParticipants,
   roomBusy,
+  typingNames,
   onSend,
+  onSendFile,
+  onTyping,
   onBack,
   onOpenNewChat,
   onCall,
   onJoinCall,
 }: Props) {
-  const [draft, setDraft] = useState("");
-  const [localError, setLocalError] = useState("");
-  const [sending, setSending] = useState(false);
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+  const [highlightId, setHighlightId] = useState<number | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const conversationId = conversation?.id ?? null;
 
   useEffect(() => {
-    setDraft("");
-    setLocalError("");
+    setReplyingTo(null);
+    setHighlightId(null);
   }, [conversationId]);
+
+  const isNearBottom = () => {
+    const list = listRef.current;
+    return !!list && list.scrollHeight - list.scrollTop - list.clientHeight < 400;
+  };
+
+  // Pictures and videos grow after the first scroll; follow them down.
+  const followMedia = useCallback(() => {
+    if (isNearBottom()) {
+      bottomRef.current?.scrollIntoView({ block: "end" });
+    }
+  }, []);
+
+  const jumpTo = useCallback((messageId: number) => {
+    document
+      .getElementById(`message-${messageId}`)
+      ?.scrollIntoView({ behavior: "smooth", block: "center" });
+    setHighlightId(messageId);
+    window.setTimeout(() => setHighlightId(null), 1400);
+  }, []);
 
   // Finished calls as chat-history lines. A group room that is still open
   // is held back until its last participant leaves.
@@ -114,6 +141,13 @@ export function ChatPanel({
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [messages, historyLines, loading, conversationId]);
+
+  // Only follow the typing bubble if the reader is already at the bottom.
+  useEffect(() => {
+    if (typingNames.length > 0 && isNearBottom()) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }, [typingNames.length]);
 
   const renderItems = useMemo(() => {
     type Entry = {
@@ -175,51 +209,6 @@ export function ChatPanel({
     return items;
   }, [messages, historyLines]);
 
-  const resizeTextarea = () => {
-    const el = textareaRef.current;
-    if (!el) {
-      return;
-    }
-    el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
-  };
-
-  const submit = async () => {
-    if (!conversation || sending) {
-      return;
-    }
-    const content = draft.trim();
-    if (!content) {
-      return;
-    }
-
-    setSending(true);
-    setLocalError("");
-    setDraft("");
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "";
-    }
-    try {
-      await onSend(content);
-    } catch (sendError) {
-      setDraft(content);
-      setLocalError(apiErrorMessage(sendError));
-    } finally {
-      setSending(false);
-    }
-  };
-
-  const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key !== "Enter" || event.shiftKey) {
-      return;
-    }
-    if (event.nativeEvent.isComposing) {
-      return;
-    }
-    event.preventDefault();
-    void submit();
-  };
-
   const isDm = conversation?.type === "dm";
   const isGroup = conversation?.type === "group";
   const isOnline =
@@ -230,7 +219,6 @@ export function ChatPanel({
     isDm && conversation != null && conversation.otherUserId !== null;
   const inRoom =
     roomParticipants?.some((entry) => entry.userId === currentUser.id) ?? false;
-  const shownError = error || localError;
 
   return (
     <section className="chat-panel">
@@ -293,12 +281,22 @@ export function ChatPanel({
                 <button
                   type="button"
                   className="icon-button"
-                  onClick={onJoinCall}
+                  onClick={() => onJoinCall(false)}
                   disabled={roomBusy || inRoom}
-                  aria-label="Start call"
-                  title="Start call"
+                  aria-label="Start voice call"
+                  title="Start voice call"
                 >
                   <Phone size={20} aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => onJoinCall(true)}
+                  disabled={roomBusy || inRoom}
+                  aria-label="Start video call"
+                  title="Start video call"
+                >
+                  <Video size={20} aria-hidden="true" />
                 </button>
               </div>
             ) : null}
@@ -311,7 +309,7 @@ export function ChatPanel({
           <button
             type="button"
             className="room-banner-button"
-            onClick={onJoinCall}
+            onClick={() => onJoinCall(false)}
             disabled={roomBusy || inRoom}
           >
             {roomParticipants.length === 1
@@ -321,7 +319,7 @@ export function ChatPanel({
         </div>
       ) : null}
 
-      <div className="message-list" role="log" aria-live="polite">
+      <div className="message-list" role="log" aria-live="polite" ref={listRef}>
         {!conversation ? (
           <div className="chat-empty">
             <div className="empty-illustration" aria-hidden="true">
@@ -378,66 +376,37 @@ export function ChatPanel({
                 <span>{item.label}</span>
               </div>
             ) : (
-              <div
+              <MessageBubble
                 key={item.key}
-                className={`message-row ${
-                  item.message.senderId === currentUser.id ? "mine" : "theirs"
-                } ${item.grouped ? "grouped" : ""}`}
-              >
-                {conversation.type === "group" && !item.grouped ? (
-                  <div className="message-sender">{item.message.senderUsername}</div>
-                ) : null}
-                <div className="message-bubble">
-                  <span className="message-text">{item.message.content}</span>
-                  <time className="message-time" dateTime={item.message.createdAt}>
-                    {formatTime(item.message.createdAt)}
-                  </time>
-                </div>
-              </div>
+                message={item.message}
+                mine={item.message.senderId === currentUser.id}
+                grouped={item.grouped}
+                showSender={conversation.type === "group" && !item.grouped}
+                highlighted={highlightId === item.message.id}
+                onReply={setReplyingTo}
+                onJumpTo={jumpTo}
+                onMediaLoad={followMedia}
+              />
             ),
           )
         )}
+        {conversation ? (
+          <TypingBubble names={typingNames} showNames={conversation.type === "group"} />
+        ) : null}
         <div ref={bottomRef} />
       </div>
 
       {conversation ? (
-        <div className="composer-wrap">
-          {shownError ? (
-            <p className="composer-error" role="alert">
-              {shownError}
-            </p>
-          ) : null}
-          <form
-            className="composer"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void submit();
-            }}
-          >
-            <textarea
-              ref={textareaRef}
-              className="composer-input"
-              value={draft}
-              onChange={(event) => {
-                setDraft(event.target.value);
-                resizeTextarea();
-              }}
-              onKeyDown={handleKeyDown}
-              placeholder={`Message ${conversation.name}`}
-              aria-label={`Message ${conversation.name}`}
-              rows={1}
-              maxLength={4000}
-            />
-            <button
-              type="submit"
-              className="send-button"
-              disabled={sending || !draft.trim()}
-              aria-label="Send message"
-            >
-              <Send size={18} aria-hidden="true" />
-            </button>
-          </form>
-        </div>
+        <Composer
+          key={conversation.id}
+          conversation={conversation}
+          replyingTo={replyingTo}
+          error={error}
+          onCancelReply={() => setReplyingTo(null)}
+          onSend={onSend}
+          onSendFile={onSendFile}
+          onTyping={onTyping}
+        />
       ) : null}
     </section>
   );

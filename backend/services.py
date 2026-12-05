@@ -58,9 +58,20 @@ def join_group(user_id: int, raw_name: str) -> dict[str, Any]:
     return conversation
 
 
+BAD_REPLY = "You can only reply to a message in this conversation."
+
+
+def valid_reply(conversation_id: int, reply_to_id: int | None) -> bool:
+    return reply_to_id is None or db.message_in_conversation(reply_to_id, conversation_id)
+
+
 def save_message(
-    conversation_id: int, sender_id: int, content: str
+    conversation_id: int,
+    sender_id: int,
+    content: str,
+    reply_to_id: int | None = None,
+    attachment: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], list[int]]:
     """Persist a message; returns it with the member ids to deliver it to."""
-    message = db.create_message(conversation_id, sender_id, content)
+    message = db.create_message(conversation_id, sender_id, content, reply_to_id, attachment)
     return message, db.member_ids(conversation_id)

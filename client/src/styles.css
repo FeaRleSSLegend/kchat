@@ -1769,95 +1769,6 @@ button:disabled {
   animation: modal-in 160ms ease-out;
 }
 
-/* ---------- floating active call + group room ---------- */
-
-/* A connected call floats in the corner so the chat behind it stays
-   readable and typeable. Ringing still uses the fullscreen card. */
-.call-float {
-  position: fixed;
-  top: 80px;
-  right: 16px;
-  z-index: 55;
-  width: min(320px, calc(100vw - 32px));
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--surface);
-  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.28);
-  animation: modal-in 160ms var(--ease-out);
-}
-
-.call-float-voice {
-  width: min(300px, calc(100vw - 32px));
-  flex-direction: row;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.call-float-voice .call-float-meta {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  min-width: 0;
-}
-
-.call-float-video {
-  background: #0f172a;
-  border-color: rgba(255, 255, 255, 0.08);
-}
-
-.call-float .call-media {
-  border-radius: 12px;
-}
-
-.call-float-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.call-float-peer {
-  font-size: 14px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 100%;
-}
-
-.call-float-status {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-}
-
-.call-float-video .call-float-peer {
-  color: #ffffff;
-}
-
-.call-float-video .call-float-status {
-  color: #cbd5e1;
-}
-
-.call-float-actions {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  flex: none;
-}
-
-.call-float .call-button {
-  width: 44px;
-  height: 44px;
-}
-
 /* Group call room state at the top of the group chat. */
 .room-banner {
   display: flex;
@@ -1894,60 +1805,6 @@ button:disabled {
   opacity: 0.8;
 }
 
-/* The group call window: one tile per participant, floating over the chat. */
-.room-panel {
-  width: min(340px, calc(100vw - 32px));
-}
-
-.room-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 8px;
-}
-
-.room-tile {
-  position: relative;
-  border-radius: 12px;
-  overflow: hidden;
-  background: #1e293b;
-}
-
-.room-tile-media {
-  position: relative;
-  aspect-ratio: 4 / 3;
-}
-
-.room-video {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  background: transparent;
-}
-
-/* Only your own camera is mirrored, like a mirror. */
-.room-video-local {
-  transform: scaleX(-1);
-}
-
-.room-tile-name {
-  position: absolute;
-  left: 6px;
-  bottom: 6px;
-  z-index: 1;
-  max-width: calc(100% - 12px);
-  padding: 2px 8px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.65);
-  color: #ffffff;
-  font-size: 11.5px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* Finished calls as centered system lines in the chat history. */
 .call-line {
   display: flex;
@@ -1964,6 +1821,472 @@ button:disabled {
   font-size: 12.5px;
   font-weight: 600;
   text-align: center;
+}
+
+/* ---------- replies ---------- */
+
+.message-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.mine .message-line {
+  flex-direction: row-reverse;
+}
+
+.message-line .message-bubble {
+  min-width: 0;
+}
+
+.reply-button {
+  width: 30px;
+  height: 30px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  opacity: 0;
+  transition: opacity 140ms ease, background 140ms ease;
+}
+
+.message-row:hover .reply-button,
+.reply-button:focus-visible {
+  opacity: 1;
+}
+
+.reply-button:hover {
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+}
+
+@media (hover: none) {
+  .reply-button {
+    opacity: 0.6;
+  }
+}
+
+.reply-quote {
+  align-self: stretch;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  max-width: 320px;
+  padding: 4px 8px;
+  border: 0;
+  border-left: 3px solid var(--primary);
+  border-radius: 8px;
+  background: var(--primary-soft);
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+
+.reply-quote span,
+.composer-reply-text span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.message-row.mine .reply-quote {
+  border-left-color: #ffffff;
+  background: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
+.message-row.highlighted .message-bubble {
+  box-shadow: 0 0 0 4px rgba(44, 153, 213, 0.4);
+}
+
+.composer-reply {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 4px 4px 4px 12px;
+  border-left: 3px solid var(--primary);
+  border-radius: 8px;
+  background: var(--primary-soft);
+  font-size: 13px;
+}
+
+.composer-reply-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---------- attachments and voice notes ---------- */
+
+.attachment-media {
+  display: block;
+  width: auto;
+  max-width: min(320px, 100%);
+  max-height: 320px;
+  border-radius: 10px;
+}
+
+video.attachment-media {
+  width: 320px;
+  background: #0f172a;
+}
+
+.attachment-audio {
+  max-width: 100%;
+}
+
+.attachment-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  color: inherit;
+  text-decoration: none;
+}
+
+.attachment-file-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.attachment-file-name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+}
+
+.attachment-file-size {
+  font-size: 12px;
+  opacity: 0.75;
+}
+
+.voice-player {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 240px;
+  max-width: 100%;
+}
+
+.voice-toggle {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 999px;
+  background: var(--primary-soft);
+  color: var(--primary-strong);
+}
+
+.voice-seek {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--primary);
+}
+
+.message-row.mine .voice-seek {
+  accent-color: #ffffff;
+}
+
+.voice-time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.staged-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: 120px;
+  overflow-y: auto;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.staged-files li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 240px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--cloud);
+  font-size: 13px;
+}
+
+.staged-files li span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.staged-files li button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+
+.staged-thumb {
+  width: 36px;
+  height: 36px;
+  border-radius: 6px;
+  object-fit: cover;
+}
+
+.composer-note {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.recording-bar {
+  align-items: center;
+}
+
+.recording-status {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.recording-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: var(--scarlet);
+  animation: recording-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes recording-pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+/* ---------- typing indicator ---------- */
+
+.typing-row .typing-bubble {
+  flex-direction: row;
+  align-items: center;
+  gap: 5px;
+  padding: 13px 14px;
+}
+
+.typing-bubble span {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--muted);
+  animation: typing-bounce 1.3s ease-in-out infinite;
+}
+
+.typing-bubble span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.typing-bubble span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes typing-bounce {
+  0%,
+  60%,
+  100% {
+    opacity: 0.4;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-5px);
+  }
+}
+
+/* ---------- call room ---------- */
+
+.stage {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  background: radial-gradient(circle at 50% 0%, #1e293b, #0b1020 70%);
+  color: #ffffff;
+  animation: fade-in 160ms ease-out;
+}
+
+.stage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.stage-heading {
+  min-width: 0;
+}
+
+.stage-heading h2 {
+  margin: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 18px;
+}
+
+.stage-heading p {
+  margin: 0;
+  color: #cbd5e1;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.stage-minimize {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* Tile and column sizes come from useTileLayout. */
+.stage-grid {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  gap: 12px;
+  place-content: center;
+  overflow: hidden;
+}
+
+.stage-tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  border-radius: 16px;
+  overflow: hidden;
+}
+
+.stage-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Only your own camera is mirrored, like a mirror. */
+.stage-video-local {
+  transform: scaleX(-1);
+}
+
+.stage-identity .avatar,
+.call-identity .avatar {
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.35);
+}
+
+.call-identity {
+  display: flex;
+  justify-content: center;
+}
+
+.stage-name {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 20px);
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.65);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.stage-controls {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+}
+
+.call-button-on {
+  background: var(--primary);
+  color: #ffffff;
+}
+
+.stage-mini {
+  position: fixed;
+  top: 72px;
+  right: 16px;
+  z-index: 55;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: #0f172a;
+  color: #ffffff;
+  box-shadow: 0 18px 44px rgba(15, 23, 42, 0.35);
+  animation: modal-in 160ms var(--ease-out);
+}
+
+.stage-mini .call-button {
+  width: 40px;
+  height: 40px;
+}
+
+.stage-mini-open {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.stage-mini-title {
+  max-width: 120px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+
+.stage-mini-status {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  color: #cbd5e1;
+  font-size: 12px;
 }
 
 /* ---------- mobile ---------- */

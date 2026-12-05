@@ -6,6 +6,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from config import CLIENT_DIST
+from routes import attachments as attachment_routes
 from routes import auth as auth_routes
 from routes import calls as call_routes
 from routes import conversations as conversation_routes
@@ -13,6 +14,7 @@ from routes import lab as lab_routes
 from websocket import router as websocket_router
 
 app = FastAPI(title="Relay Chat API")
+app.include_router(attachment_routes.router)
 app.include_router(auth_routes.router)
 app.include_router(call_routes.router)
 app.include_router(conversation_routes.router)

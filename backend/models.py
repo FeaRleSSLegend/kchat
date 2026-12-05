@@ -19,3 +19,4 @@ class GroupBody(BaseModel):
 
 class MessageBody(BaseModel):
     content: str = Field(min_length=1, max_length=4000)
+    replyToId: int | None = None

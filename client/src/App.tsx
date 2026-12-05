@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleUser, MessageCircle, UserPlus, Users, WifiOff } from "lucide-react";
 import { api, ApiError, isUnauthorized } from "./api";
+import type { UploadOptions } from "./api";
 import { CallOverlay } from "./call/CallOverlay";
-import { RoomPanel } from "./call/RoomPanel";
+import { CallRoom } from "./call/CallRoom";
 import { useCall } from "./call/useCall";
 import { useRoomCall } from "./call/useRoomCall";
 import { AuthScreen } from "./components/AuthScreen";
@@ -48,6 +49,38 @@ export default function App() {
   const [callLogs, setCallLogs] = useState<CallLog[]>([]);
   // Who is in each group's call room right now, per conversation.
   const [roomStates, setRoomStates] = useState<Record<number, RoomParticipant[]>>({});
+
+  // Who is typing where: conversationId -> userId -> name.
+  const [typing, setTyping] = useState<Record<number, Record<number, string>>>({});
+  const typingTimersRef = useRef(new Map<string, number>());
+
+  const setUserTyping = useCallback(
+    (conversationId: number, userId: number, username: string | null) => {
+      const key = `${conversationId}:${userId}`;
+      window.clearTimeout(typingTimersRef.current.get(key));
+      typingTimersRef.current.delete(key);
+      setTyping((previous) => {
+        const people = { ...previous[conversationId] };
+        if (username === null) {
+          if (!(userId in people)) {
+            return previous;
+          }
+          delete people[userId];
+        } else {
+          people[userId] = username;
+        }
+        return { ...previous, [conversationId]: people };
+      });
+      if (username !== null) {
+        // Forget them if the "stopped typing" frame never arrives.
+        typingTimersRef.current.set(
+          key,
+          window.setTimeout(() => setUserTyping(conversationId, userId, null), 6000),
+        );
+      }
+    },
+    [],
+  );
 
   const [panel, setPanel] = useState<PanelKind | "none">("none");
   const [panelContent, setPanelContent] = useState<PanelKind>("new");
@@ -113,6 +146,7 @@ export default function App() {
     setUnread({});
     setCallLogs([]);
     setRoomStates({});
+    setTyping({});
     setBootError("");
     setBooting(false);
     setPanel("none");
@@ -227,7 +261,15 @@ export default function App() {
           break;
         case "new_message":
           setSocketError("");
+          setUserTyping(event.message.conversationId, event.message.senderId, null);
           handleIncomingMessage(event.message);
+          break;
+        case "typing":
+          setUserTyping(
+            event.conversationId,
+            event.userId,
+            event.typing ? event.username : null,
+          );
           break;
         case "error":
           setSocketError(event.message);
@@ -266,7 +308,7 @@ export default function App() {
           break;
       }
     },
-    [handleIncomingMessage],
+    [handleIncomingMessage, setUserTyping],
   );
 
   const openConversation = useCallback(
@@ -416,12 +458,16 @@ export default function App() {
 
   // The header button and the room banner both join (and thereby create)
   // the group's call room.
-  const joinCall = useCallback(() => {
-    if (activeId === null) {
-      return;
-    }
-    void room.join(activeId);
-  }, [activeId, room.join]);
+  // Voice is the default; the video button joins with the camera already on.
+  const joinCall = useCallback(
+    (withCamera = false) => {
+      if (activeId === null) {
+        return;
+      }
+      void room.join(activeId, withCamera);
+    },
+    [activeId, room.join],
+  );
 
   const startCall = useCallback(
     (conversation: Conversation, callType: CallType) => {
@@ -438,32 +484,41 @@ export default function App() {
     [call.startCall],
   );
 
+  // Show a message we sent over HTTP without waiting for the socket echo.
+  const applySentMessage = useCallback(
+    (message: Message) => {
+      if (activeIdRef.current === message.conversationId) {
+        setMessages((previous) => mergeMessages(previous, [message]));
+      }
+      if (
+        conversationsRef.current.some(
+          (conversation) => conversation.id === message.conversationId,
+        )
+      ) {
+        syncConversationPreview(message);
+      } else {
+        void loadConversations();
+      }
+    },
+    [syncConversationPreview, loadConversations],
+  );
+
   const sendMessage = useCallback(
-    async (content: string) => {
+    async (content: string, replyToId: number | null) => {
       const conversationId = activeIdRef.current;
       if (!token || conversationId === null) {
         throw new ApiError("Select a conversation first.", 400);
       }
 
       setSocketError("");
-      if (send({ type: "message", conversationId, content })) {
+      if (send({ type: "message", conversationId, content, replyToId })) {
         return;
       }
 
       try {
-        const message = await api.sendMessage(token, conversationId, content);
-        if (activeIdRef.current === conversationId) {
-          setMessages((previous) => mergeMessages(previous, [message]));
-        }
-        if (
-          conversationsRef.current.some(
-            (conversation) => conversation.id === conversationId,
-          )
-        ) {
-          syncConversationPreview(message);
-        } else {
-          void loadConversations();
-        }
+        applySentMessage(
+          await api.sendMessage(token, conversationId, content, replyToId),
+        );
       } catch (error) {
         if (isUnauthorized(error)) {
           logout();
@@ -471,7 +526,32 @@ export default function App() {
         throw error;
       }
     },
-    [token, send, logout, syncConversationPreview, loadConversations],
+    [token, send, logout, applySentMessage],
+  );
+
+  const sendFile = useCallback(
+    async (conversationId: number, file: Blob, options: UploadOptions) => {
+      if (!token) {
+        throw new ApiError("Your session has ended. Please log in again.", 401);
+      }
+      setSocketError("");
+      try {
+        applySentMessage(await api.upload(token, conversationId, file, options));
+      } catch (error) {
+        if (isUnauthorized(error)) {
+          logout();
+        }
+        throw error;
+      }
+    },
+    [token, logout, applySentMessage],
+  );
+
+  const sendTyping = useCallback(
+    (conversationId: number, isTyping: boolean) => {
+      send({ type: "typing", conversationId, typing: isTyping });
+    },
+    [send],
   );
 
   const openPanel = useCallback((kind: PanelKind) => {
@@ -665,13 +745,6 @@ export default function App() {
   const shownPanelKind: PanelKind =
     panel !== "none" ? panel : panelContent;
 
-  const roomUsernames: Record<number, string> = {};
-  if (room.conversationId !== null) {
-    for (const entry of roomStates[room.conversationId] ?? []) {
-      roomUsernames[entry.userId] = entry.username;
-    }
-  }
-
   return (
     <div className="app-root">
       {socketStatus !== "open" ? (
@@ -770,7 +843,10 @@ export default function App() {
             activeId !== null ? (roomStates[activeId] ?? null) : null
           }
           roomBusy={room.starting}
+          typingNames={activeId !== null ? Object.values(typing[activeId] ?? {}) : []}
           onSend={sendMessage}
+          onSendFile={sendFile}
+          onTyping={sendTyping}
           onBack={closeConversation}
           onOpenNewChat={() => openPanel("new")}
           onCall={(callType) => {
@@ -827,14 +903,18 @@ export default function App() {
           status={call.status}
           callType={call.callType}
           peerName={call.peerName}
+          meName={user.username}
           muted={call.muted}
+          camera={call.camera}
           localStream={call.localStream}
           remoteStream={call.remoteStream}
+          remoteMedia={call.remoteMedia}
           startedAt={call.startedAt}
           onAccept={() => void call.acceptCall()}
           onDecline={call.declineCall}
           onHangUp={call.hangUp}
           onToggleMute={call.toggleMute}
+          onToggleCamera={() => void call.toggleCamera()}
         />
       ) : null}
 
@@ -845,12 +925,38 @@ export default function App() {
       ) : null}
 
       {room.conversationId !== null ? (
-        <RoomPanel
-          localStream={room.localStream}
-          remotes={room.remotes}
-          usernames={roomUsernames}
+        <CallRoom
+          title={conversationName(room.conversationId) || "Group call"}
+          status={`${(roomStates[room.conversationId] ?? []).length} in the call`}
+          participants={[
+            {
+              key: "local",
+              name: user.username,
+              label: "You",
+              stream: room.localStream,
+              camera: room.camera,
+              muted: room.muted,
+              local: true,
+            },
+            ...(roomStates[room.conversationId] ?? [])
+              .filter((entry) => entry.userId !== user.id)
+              .map((entry) => {
+                const remote = room.remotes.find((item) => item.userId === entry.userId);
+                return {
+                  key: `peer-${entry.userId}`,
+                  name: entry.username,
+                  label: entry.username,
+                  stream: remote?.stream ?? null,
+                  camera: remote?.camera ?? false,
+                  muted: remote?.muted ?? false,
+                  local: false,
+                };
+              }),
+          ]}
           muted={room.muted}
+          camera={room.camera}
           onToggleMute={room.toggleMute}
+          onToggleCamera={() => void room.toggleCamera()}
           onLeave={room.leave}
         />
       ) : null}

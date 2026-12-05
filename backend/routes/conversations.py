@@ -64,7 +64,11 @@ async def send_message(
     content = body.content.strip()
     if not content:
         raise HTTPException(status_code=400, detail="Message cannot be empty.")
+    if not services.valid_reply(conversation_id, body.replyToId):
+        raise HTTPException(status_code=400, detail=services.BAD_REPLY)
 
-    message, member_ids = services.save_message(conversation_id, user["id"], content)
+    message, member_ids = services.save_message(
+        conversation_id, user["id"], content, reply_to_id=body.replyToId
+    )
     await manager.send_to_users(member_ids, {"type": "new_message", "message": message})
     return message

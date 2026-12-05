@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadIceServers } from "./ice";
 import { failureMessage, requestMedia } from "./media";
+import {
+  addOfferTracks,
+  claimVideoSender,
+  openCamera,
+  openStateChannel,
+  withTrack,
+} from "./peerMedia";
 import type { SocketEvent } from "../types";
 import type { SocketStatus } from "../useSocket";
 
@@ -23,6 +30,8 @@ type Options = {
 export type RoomRemote = {
   userId: number;
   stream: MediaStream | null;
+  muted: boolean;
+  camera: boolean;
 };
 
 type RoomState = {
@@ -30,6 +39,7 @@ type RoomState = {
   localStream: MediaStream | null;
   remotes: RoomRemote[];
   muted: boolean;
+  camera: boolean;
 };
 
 const EMPTY: RoomState = {
@@ -37,12 +47,15 @@ const EMPTY: RoomState = {
   localStream: null,
   remotes: [],
   muted: false,
+  camera: false,
 };
 
 type Peer = {
   pc: RTCPeerConnection;
   // Candidates that arrived before the remote description was set.
   pendingIce: RTCIceCandidateInit[];
+  videoSender: RTCRtpSender | null;
+  sendState: () => void;
 };
 
 async function flushPeerIce(peer: Peer): Promise<void> {
@@ -68,6 +81,7 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
   // True once the server confirmed our place in the room.
   const confirmedRef = useRef(false);
   const startingRef = useRef(false);
+  const cameraBusyRef = useRef(false);
   // Signaling frames are processed one at a time, in arrival order.
   const queueRef = useRef<Promise<void>>(Promise.resolve());
 
@@ -118,6 +132,31 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
     patch({ ...EMPTY, remotes: [] });
   }, [closePeer, patch]);
 
+  const updateRemote = useCallback(
+    (userId: number, next: Partial<RoomRemote>) => {
+      const remotes = stateRef.current.remotes;
+      const existing = remotes.find((entry) => entry.userId === userId) ?? {
+        userId,
+        stream: null,
+        muted: false,
+        camera: false,
+      };
+      patch({
+        remotes: [
+          ...remotes.filter((entry) => entry.userId !== userId),
+          { ...existing, ...next },
+        ],
+      });
+    },
+    [patch],
+  );
+
+  const announce = useCallback(() => {
+    for (const peer of peersRef.current.values()) {
+      peer.sendState();
+    }
+  }, []);
+
   const ensurePeer = useCallback(
     (userId: number): Peer => {
       const existing = peersRef.current.get(userId);
@@ -127,7 +166,16 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
 
       const conversationId = stateRef.current.conversationId;
       const pc = new RTCPeerConnection({ iceServers: iceServersRef.current });
-      const peer: Peer = { pc, pendingIce: [] };
+      const peer: Peer = {
+        pc,
+        pendingIce: [],
+        videoSender: null,
+        sendState: openStateChannel(
+          pc,
+          () => ({ muted: stateRef.current.muted, camera: stateRef.current.camera }),
+          (remote) => updateRemote(userId, remote),
+        ),
+      };
       peersRef.current.set(userId, peer);
 
       pc.onicecandidate = (event) => {
@@ -146,25 +194,9 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
       };
 
       pc.ontrack = (event) => {
-        let stream = event.streams[0];
-        if (!stream) {
-          const current =
-            stateRef.current.remotes.find((entry) => entry.userId === userId)?.stream ??
-            null;
-          stream = current ?? new MediaStream();
-          if (!stream.getTracks().includes(event.track)) {
-            stream.addTrack(event.track);
-          }
-        }
-        const remotes = stateRef.current.remotes;
-        const index = remotes.findIndex((entry) => entry.userId === userId);
-        if (index < 0) {
-          patch({ remotes: [...remotes, { userId, stream }] });
-        } else if (remotes[index].stream !== stream) {
-          const next = [...remotes];
-          next[index] = { userId, stream };
-          patch({ remotes: next });
-        }
+        const current =
+          stateRef.current.remotes.find((entry) => entry.userId === userId)?.stream ?? null;
+        updateRemote(userId, { stream: withTrack(current, event.track) });
       };
 
       pc.onconnectionstatechange = () => {
@@ -173,16 +205,9 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
         }
       };
 
-      const local = stateRef.current.localStream;
-      if (local) {
-        for (const track of local.getTracks()) {
-          pc.addTrack(track, local);
-        }
-      }
-
       return peer;
     },
-    [send, patch, closePeer],
+    [send, updateRemote, closePeer],
   );
 
   const sendOffer = useCallback(
@@ -193,6 +218,10 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
       }
       const peer = ensurePeer(userId);
       try {
+        const local = stateRef.current.localStream;
+        if (local && !peer.videoSender) {
+          peer.videoSender = addOfferTracks(peer.pc, local);
+        }
         const offer = await peer.pc.createOffer();
         await peer.pc.setLocalDescription(offer);
         const sent = send({
@@ -218,7 +247,7 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
   }, []);
 
   const join = useCallback(
-    async (conversationId: number) => {
+    async (conversationId: number, withCamera = false) => {
       if (!token || meId === null || startingRef.current) {
         return;
       }
@@ -238,10 +267,11 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
       try {
         let stream: MediaStream;
         try {
-          stream = await requestMedia("video");
+          stream = await requestMedia(withCamera ? "video" : "voice");
         } catch (error) {
           const name = error instanceof DOMException ? error.name : "";
           if (
+            !withCamera ||
             name === "NotAllowedError" ||
             name === "PermissionDeniedError" ||
             name === "SecurityError"
@@ -258,6 +288,7 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
           localStream: stream,
           remotes: [],
           muted: false,
+          camera: stream.getVideoTracks().length > 0,
         });
         if (!send({ type: "room_join", conversationId })) {
           throw new Error("Your connection is not ready. Try again in a moment.");
@@ -292,7 +323,68 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
       track.enabled = !muted;
     }
     patch({ muted });
-  }, [patch]);
+    announce();
+  }, [patch, announce]);
+
+  const toggleCamera = useCallback(async () => {
+    const { localStream, camera, conversationId } = stateRef.current;
+    if (!localStream || cameraBusyRef.current) {
+      return;
+    }
+    cameraBusyRef.current = true;
+    try {
+      let track: MediaStreamTrack | null = null;
+      if (!camera) {
+        track = await openCamera();
+        if (
+          stateRef.current.conversationId !== conversationId ||
+          !stateRef.current.localStream
+        ) {
+          // We left the room while the permission prompt was open.
+          track.stop();
+          return;
+        }
+      }
+      const current = stateRef.current.localStream ?? localStream;
+      for (const old of current.getVideoTracks()) {
+        old.stop();
+      }
+      patch({
+        camera: track !== null,
+        localStream: track
+          ? withTrack(current, track)
+          : new MediaStream(current.getAudioTracks()),
+      });
+      await Promise.all(
+        [...peersRef.current.values()].map((peer) =>
+          peer.videoSender?.replaceTrack(track).catch(() => {}),
+        ),
+      );
+      announce();
+    } catch (error) {
+      setNotice(failureMessage(error));
+    } finally {
+      cameraBusyRef.current = false;
+    }
+  }, [patch, announce]);
+
+  // A camera that is unplugged or taken over ends its track: show it as off.
+  useEffect(() => {
+    const track = state.localStream?.getVideoTracks()[0];
+    if (!track) {
+      return;
+    }
+    const lost = () => {
+      setNotice("Your camera stopped.");
+      void toggleCamera();
+    };
+    if (track.readyState === "ended") {
+      lost();
+      return;
+    }
+    track.addEventListener("ended", lost);
+    return () => track.removeEventListener("ended", lost);
+  }, [state.localStream, toggleCamera]);
 
   const processEvent = useCallback(
     async (event: SocketEvent) => {
@@ -347,6 +439,19 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
           try {
             await peer.pc.setRemoteDescription({ type: "offer", sdp: event.sdp });
             await flushPeerIce(peer);
+            peer.videoSender = await claimVideoSender(
+              peer.pc,
+              () => stateRef.current.localStream?.getVideoTracks()[0] ?? null,
+            );
+            if (!peer.videoSender) {
+              throw new Error("offer without a video slot");
+            }
+            const local = stateRef.current.localStream;
+            for (const track of local?.getAudioTracks() ?? []) {
+              if (!peer.pc.getSenders().some((sender) => sender.track === track)) {
+                peer.pc.addTrack(track, local!);
+              }
+            }
             const answer = await peer.pc.createAnswer();
             await peer.pc.setLocalDescription(answer);
             const sent = send({
@@ -451,12 +556,14 @@ export function useRoomCall({ send, token, meId, socketStatus }: Options) {
     localStream: state.localStream,
     remotes: state.remotes,
     muted: state.muted,
+    camera: state.camera,
     starting,
     notice,
     busy: state.conversationId !== null || starting,
     join,
     leave,
     toggleMute,
+    toggleCamera,
     handleEvent,
   };
 }

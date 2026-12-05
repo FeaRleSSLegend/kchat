@@ -20,6 +20,27 @@ export type Message = {
   senderUsername: string;
   content: string;
   createdAt: string;
+  replyTo: ReplyPreview | null;
+  attachment: Attachment | null;
+};
+
+export type AttachmentKind = "image" | "video" | "voice" | "audio" | "file";
+
+export type Attachment = {
+  url: string;
+  name: string;
+  mime: string;
+  size: number;
+  kind: AttachmentKind;
+  duration: number | null;
+};
+
+export type ReplyPreview = {
+  id: number;
+  senderUsername: string;
+  content: string;
+  attachmentKind: AttachmentKind | null;
+  attachmentName: string | null;
 };
 
 export type AuthResponse = {
@@ -122,5 +143,12 @@ export type SocketEvent =
       fromUserId: number;
       conversationId: number;
       candidate: RTCIceCandidateInit;
+    }
+  | {
+      type: "typing";
+      conversationId: number;
+      userId: number;
+      username: string;
+      typing: boolean;
     }
   | { type: "pong" };

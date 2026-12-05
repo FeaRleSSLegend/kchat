@@ -283,7 +283,7 @@ class Database:
             "name": row["other_username"] if is_dm else row["name"],
             "otherUserId": int(row["other_user_id"]) if is_dm else None,
             "memberCount": int(row["member_count"]),
-            "lastMessage": message_payload(last_row) if last_row else None,
+            "lastMessage": self.with_extras(message_payload(last_row)) if last_row else None,
             "createdAt": row["created_at"],
         }
 
@@ -326,6 +326,54 @@ class Database:
                 (conversation_id,),
             ).fetchone()
 
+    def with_extras(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Add the reply preview and attachment (or None) to a message payload."""
+        with self._lock:
+            reply = self._conn.execute(
+                """
+                SELECT m.id, u.username, m.content, a.kind, a.name
+                FROM message_replies r
+                JOIN messages m ON m.id = r.reply_to_id
+                JOIN users u ON u.id = m.sender_id
+                LEFT JOIN message_attachments a ON a.message_id = m.id
+                WHERE r.message_id = ?
+                """,
+                (payload["id"],),
+            ).fetchone()
+            attachment = self._conn.execute(
+                "SELECT * FROM message_attachments WHERE message_id = ?", (payload["id"],)
+            ).fetchone()
+        payload["replyTo"] = None if reply is None else {
+            "id": reply["id"],
+            "senderUsername": reply["username"],
+            "content": reply["content"][:200],
+            "attachmentKind": reply["kind"],
+            "attachmentName": reply["name"],
+        }
+        payload["attachment"] = None if attachment is None else {
+            "url": f"/api/files/{attachment['file_key']}",
+            "name": attachment["name"],
+            "mime": attachment["mime"],
+            "size": attachment["size"],
+            "kind": attachment["kind"],
+            "duration": attachment["duration_seconds"],
+        }
+        return payload
+
+    def message_in_conversation(self, message_id: int, conversation_id: int) -> bool:
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT 1 FROM messages WHERE id = ? AND conversation_id = ?",
+                (message_id, conversation_id),
+            ).fetchone()
+        return row is not None
+
+    def attachment_by_key(self, key: str) -> sqlite3.Row | None:
+        with self._lock:
+            return self._conn.execute(
+                "SELECT * FROM message_attachments WHERE file_key = ?", (key,)
+            ).fetchone()
+
     def messages(self, conversation_id: int) -> list[dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute(
@@ -339,9 +387,16 @@ class Database:
                 """,
                 (conversation_id,),
             ).fetchall()
-        return [message_payload(row) for row in rows]
+        return [self.with_extras(message_payload(row)) for row in rows]
 
-    def create_message(self, conversation_id: int, sender_id: int, content: str) -> dict[str, Any]:
+    def create_message(
+        self,
+        conversation_id: int,
+        sender_id: int,
+        content: str,
+        reply_to_id: int | None = None,
+        attachment: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
         with self._lock, self._conn:
             cursor = self._conn.execute(
                 """
@@ -351,6 +406,20 @@ class Database:
                 (conversation_id, sender_id, content, utc_now()),
             )
             message_id = int(cursor.lastrowid)
+            if reply_to_id is not None:
+                self._conn.execute(
+                    "INSERT INTO message_replies (message_id, reply_to_id) VALUES (?, ?)",
+                    (message_id, reply_to_id),
+                )
+            if attachment is not None:
+                self._conn.execute(
+                    """
+                    INSERT INTO message_attachments
+                        (message_id, file_key, name, mime, size, kind, duration_seconds)
+                    VALUES (:message_id, :file_key, :name, :mime, :size, :kind, :duration_seconds)
+                    """,
+                    {"message_id": message_id, **attachment},
+                )
             row = self._conn.execute(
                 """
                 SELECT m.id, m.conversation_id, m.sender_id, u.username AS sender_username,
@@ -361,7 +430,7 @@ class Database:
                 """,
                 (message_id,),
             ).fetchone()
-        return message_payload(row)
+        return self.with_extras(message_payload(row))
 
     def insert_call_log(
         self,

@@ -11,6 +11,14 @@ import type {
 
 const BASE = "/api";
 
+export type UploadOptions = {
+  name: string;
+  caption?: string;
+  voice?: boolean;
+  duration?: number;
+  replyToId?: number | null;
+};
+
 export class ApiError extends Error {
   status: number;
 
@@ -63,12 +71,21 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
     headers.Authorization = `Bearer ${options.token}`;
   }
 
+  // FormData sets its own multipart Content-Type, so it is passed through as is.
+  const body =
+    options.body === undefined || options.body instanceof FormData
+      ? options.body
+      : JSON.stringify(options.body);
+  if (body instanceof FormData) {
+    delete headers["Content-Type"];
+  }
+
   let response: Response;
   try {
     response = await fetch(`${BASE}${path}`, {
       method: options.method ?? "GET",
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body,
     });
   } catch {
     throw new ApiError("Could not reach the server. Please try again.", 0);
@@ -140,11 +157,37 @@ export const api = {
     token: string,
     conversationId: number,
     content: string,
+    replyToId: number | null = null,
   ): Promise<Message> {
     return request<Message>(`/conversations/${conversationId}/messages`, {
       method: "POST",
       token,
-      body: { content },
+      body: { content, replyToId },
+    });
+  },
+
+  upload(
+    token: string,
+    conversationId: number,
+    file: Blob,
+    options: UploadOptions,
+  ): Promise<Message> {
+    const form = new FormData();
+    form.append("file", file, options.name);
+    if (options.caption) {
+      form.append("caption", options.caption);
+    }
+    if (options.voice) {
+      form.append("voice", "true");
+      form.append("duration", String(Math.round(options.duration ?? 0)));
+    }
+    if (options.replyToId != null) {
+      form.append("replyToId", String(options.replyToId));
+    }
+    return request<Message>(`/conversations/${conversationId}/attachments`, {
+      method: "POST",
+      token,
+      body: form,
     });
   },
 

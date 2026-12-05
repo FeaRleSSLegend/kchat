@@ -12,12 +12,14 @@ cd backend && python3 -m uvicorn main:app --host 0.0.0.0 --port 8000
 
 Everything the browser sends to `/ws?token=<token>` is one JSON object with a
 `type`. Chat messages travel over this TCP socket; the only rows written to the
-database are chat messages and `call_logs` entries (see Calls).
+database are chat messages (with their replies and attachments) and `call_logs`
+entries (see Calls).
 
 Client → server:
 
 - `{"type": "ping"}` — keep-alive, answered with `pong`.
-- `{"type": "message", "conversationId": <int>, "content": <string>}` — chat message.
+- `{"type": "message", "conversationId": <int>, "content": <string>, "replyToId"?: <int>}` — chat message, optionally replying to an earlier one.
+- `{"type": "typing", "conversationId": <int>, "typing": <bool>}` — relayed to the other members with `userId` and `username`; never stored.
 - `{"type": "call_offer", "conversationId": <int>, "toUserId": <int>, "callType": "voice" | "video", "sdp": <string>}` — start a 1:1 call.
 - `{"type": "call_answer", "toUserId": <int>, "sdp": <string>}` — accept a call.
 - `{"type": "ice_candidate", "toUserId": <int>, "candidate": <object>}` — one WebRTC ICE candidate.
@@ -54,13 +56,27 @@ Room messages are further checked: only group conversations, only your own
 join/leave, and only participants may signal each other (max 8 per room).
 Disconnecting removes you from every room and ends your calls.
 
+## Attachments
+
+`POST /api/conversations/{id}/attachments` takes multipart form data (`file`,
+and optionally `caption`, `voice`, `duration`, `replyToId`), up to 25 MB. Files
+are stored in `backend/uploads/` (back it up together with `chat.db`) and served
+from `GET /api/files/{key}`. The key is random and is the only protection on a
+file: anyone who has the link can open it. A reverse proxy in front of the app
+must allow request bodies of at least 25 MB.
+
 ## Calls
 
 Calls are 1:1 in direct messages, plus group call rooms in group chats.
 Signaling (offer, answer, ICE candidate, reject, hang-up, room join/leave)
 travels over the same TCP WebSocket as chat, while the audio and video
 themselves travel peer-to-peer with WebRTC over UDP — the server never sees or
-stores media. A connected call does not block the chat: messages can be sent
+stores media. Calls open in a full-screen call room that can be minimized to keep chatting.
+They start with the camera off unless you pick the video button, and the camera
+can be turned on or off at any time. Mic and camera state is shared between
+peers over a WebRTC data channel, not through the server.
+
+A connected call does not block the chat: messages can be sent
 and received during a call.
 
 When a 1:1 call finishes, one `call_logs` row is saved (status `completed`,
